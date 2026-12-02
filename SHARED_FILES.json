@@ -1,5 +1,5 @@
 {
-  "sourceRevision": "fdf1a28e561d23bd65c95a9649ff410a19603963",
+  "sourceRevision": "7334baaac7f8cc6121c6bee09e30343eb13495ea",
   "note": "Content hashes are authoritative; source working tree may contain the current uncommitted integration.",
   "files": {
     "attachment-name.js": {
@@ -39,7 +39,7 @@
     },
     "assessment-workspace.js": {
       "source": "public/assessment-workspace.js",
-      "sha256": "fd83dfb8aedcdf1b06fda0e17c351b4af2f92e6a04c0571cef6767541246a4e2",
+      "sha256": "d4ad01c1b49b1a4316cf60b0a894b87296185b82b86a08b434f83b7bb6eaf39f",
       "transform": null
     },
     "website-referral.js": {
@@ -64,7 +64,7 @@
     },
     "customer-feedback.css": {
       "source": "public/customer-feedback.css",
-      "sha256": "55418b8817485ed75425f585f8fff02ab4ba3dba8d2e7b9cdda3dd2623539277",
+      "sha256": "a49e9c96b7b81ae20088464f057d2e38a90b0d5cb11dc961e96ed80590f4922c",
       "transform": null
     },
     "availability.css": {
@@ -365,5 +365,5 @@
       "transform": "Replace boot entry with device adapter and PWA metadata; truthful device storage disclosure"
     }
   },
-  "shellHash": "a1dfd2a8dcad310341b647c36a51797fbc7edc16f189c36455b7ecdfd8e0f2af"
+  "shellHash": "9b28e16bc33b36354e17cfcda3ca6e52703675eecfefe444af16aeeb3b0011d3"
 }

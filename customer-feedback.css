@@ -215,6 +215,12 @@ main:has(> .project-workspace) { padding-top: 4px; }
 .assessment-workspace .assessment-preview{grid-column:1/-1;min-width:0}
 .assessment-workspace .assessment-preview p,.assessment-workspace .assessment-mail-draft p{white-space:pre-line;overflow-wrap:anywhere}
 .assessment-workspace .assessment-mail-draft{margin-block:12px}
+.assessment-mail-field{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:6px 12px;margin-block:10px}
+.assessment-mail-field .workflow-field{margin:0}
+@media(max-width:600px){.assessment-mail-field{grid-template-columns:1fr}.assessment-mail-field button{justify-self:start}}
+.assessment-mail-handoff{color-scheme:light dark;font:1rem/1.5 system-ui,sans-serif;max-width:36rem;margin:8vh auto;padding:0 1.5rem}
+.assessment-mail-handoff h1{font-size:1.5rem}
+.assessment-mail-handoff button{padding:.5rem 1rem;font:inherit;cursor:pointer}
 
 .intake-source-choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:12px;margin:16px 0 24px}
 .intake-source-choices button{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:8px;text-align:left;padding:16px;white-space:normal}
