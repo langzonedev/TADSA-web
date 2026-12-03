@@ -1,4 +1,4 @@
-import {assessmentDocx} from './assessment-pack-model.js';
+import {assessmentDocx,assessmentXlsx,assessmentTemplateTypes} from './assessment-pack-model.js';
 import {mailingDetails} from './profile-details-model.js';
 import {organisationRoles,organisationContactDetails} from './organisation-model.js';
 import {residentialFields,clientGeocodes} from './client-address.js';
@@ -108,7 +108,7 @@ export async function validateBackup(input){
    if(action!=='assessmentPackPrepared')continue;
    const files=raw.attachments?.[id]??[],request=files.find(f=>f.id===data.requestFileId&&!f.removed),report=files.find(f=>f.id===data.reportFileId&&!f.removed);
    if(request?.mime!==assessmentDocx||!report)invalid('a saved assessment document is missing or has an incorrect type.');
-   if(data.reportTemplateRevision===0){if(report.mime!==assessmentDocx)invalid('the generated assessment report must be a Word document.');}
+   if(data.reportTemplateRevision===0){if(![assessmentDocx,assessmentXlsx].includes(report.mime))invalid('invalid generated assessment report type.');}
    else{
     const original=raw.assessmentTemplates?.find(f=>f.revision===data.reportTemplateRevision);
     if(!original||original.name!==report.name||original.mime!==report.mime||original.dataBase64!==report.dataBase64)invalid('the assessment report does not match its saved office template revision.');
@@ -122,7 +122,7 @@ export async function validateBackup(input){
  if(raw.assessmentTemplates!==undefined){
   if(!Array.isArray(raw.assessmentTemplates))invalid('assessment templates must be a list.');
   for(const [index,file]of raw.assessmentTemplates.entries()){
-   if(!object(file)||file.revision!==index+1||!validInstant(file.createdAt)||typeof file.createdBy!=='string'||!file.createdBy.trim()||!['application/pdf','application/vnd.openxmlformats-officedocument.wordprocessingml.document'].includes(file.mime))invalid('invalid assessment template revision.');
+   if(!object(file)||file.revision!==index+1||!validInstant(file.createdAt)||typeof file.createdBy!=='string'||!file.createdBy.trim()||!Object.values(assessmentTemplateTypes).includes(file.mime))invalid('invalid assessment template revision.');
    await validateDeviceFile({name:file.name,mime:file.mime,dataBase64:file.dataBase64});if(file.size!==atob(file.dataBase64).length)invalid('assessment template size does not match contents.');
   }
  }

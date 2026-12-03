@@ -1,3 +1,4 @@
+import {showMail} from './mail-draft.js';
 import {node,action,field,notice,request,downloadProjectFile} from './project-care.js';
 import {residentialAddressText} from './client-address.js';
 import {awaitingAssessmentReport,hasMemberCosts,lifecycleGate,lifecycleCostLabels} from './lifecycle-model.js';
@@ -97,11 +98,15 @@ export function assertStableDocumentSnapshot(before,after){
  const [project,current,,details]=before;
  if(project.version!==current.version||(details&&details.version!==project.version)||JSON.stringify(before)!==JSON.stringify(after))throw Error('Project or supporting records changed while preparing the document. Please prepare it again.');
 }
+function quotedWork(project,quote){
+ return quote.workDescription??(project.summary?.trim()||project.title||'');
+}
 export function clientQuoteDraft(project,current,recipient){
  const quote=assertCurrentClientQuote(current),email=String(recipient??'').trim();
- if(!/^[^\s@<>,;?&#]+@[^\s@<>,;?&#]+\.[^\s@<>,;?&#]+$/.test(email))throw Error('Enter one valid client email address first.');
+ if(email.length>254||!/^[^\s@<>,;?&#]+@[^\s@<>,;?&#]+\.[^\s@<>,;?&#]+$/.test(email))throw Error('Enter one valid client email address first.');
  const subject=`TADSA ${project.reference} — quote revision ${quote.version}`;
- const body=`Please review quote revision ${quote.version} for project ${project.reference}: ${project.title}.\n\nEstimated total: ${money(quote.totalCents)} AUD.\n\n[Download the current client quote, review it, print/save as PDF if required, and attach that revision manually before sending.]\n\nPlease identify quote revision ${quote.version} in your response. Changes to scope or cost require a revised quote.\n\nThis draft does not record sending or acceptance in the application.`;
+ const work=quotedWork(project,quote);
+ const body=['Hello,','Please find your TADSA quote attached.',work,'Quoted total: '+money(quote.totalCents)+' AUD.','Please reply if you would like to go ahead or have any questions.','Kind regards,\nTADSA'].filter(Boolean).join('\n\n');
  return {subject,body,href:`mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`};
 }
 export function quoteValidUntil(at){
@@ -109,11 +114,20 @@ export function quoteValidUntil(at){
  const parsed=new Date(date+'T00:00:00.000Z');if(!Number.isFinite(parsed.getTime())||parsed.toISOString().slice(0,10)!==date)return '';
  parsed.setUTCDate(parsed.getUTCDate()+30);return parsed.toISOString().slice(0,10);
 }
-export function clientQuoteDocument(project,current,client,business={},plan={},payer=null,logo=''){
- const q=assertCurrentClientQuote(current),person=client?.person??{},details=client?.details??{},self=project.coordination?.fundingStatus==='self',funder=self?person:payer??{},funderAddress=self?residentialAddressText(details):residentialAddressText(funder)||funder.address||'';
- const blank=(label,value)=>value?record(label,value):`<p><strong>${escape(label)}:</strong> __________________________________________________</p>`;
- return htmlDocument('Quote — '+project.reference+' / revision '+q.version,
-  '<p><strong>DRAFT · Review before sharing. Prepared using the supplied TADSA quotation form; issuer and tax settings require confirmation.</strong></p>'+record('Issuer',business.issuerName)+record('Australian Business Number (ABN)',business.abn)+record('Issuer address',business.address)+record('Issuer contact',business.contact)+record('Project number',project.reference)+record('Quote date',q.at?.slice(0,10))+record('Valid until',quoteValidUntil(q.at))+'<p>This quotation is valid for up to 30 days from the quote date. Acceptance and available funding must be confirmed before work proceeds.</p>'+record('Client',person.name||project.clientName)+record('Client address',residentialAddressText(details))+(plan.ndisApplicable&&plan.ndisNumber?record('National Disability Insurance Scheme (NDIS) number',plan.ndisNumber):'')+record('Description of work',project.summary)+quoteTable(q)+record('Quote notes',q.notes)+'<h2>Funder details</h2>'+blank('Funder name',funder.name)+blank('Funder address',funderAddress)+blank('Funder contact email',funder.email)+blank('Funder contact phone',funder.phone)+'<h2>Authorisation to proceed</h2><p>I accept this quotation. I acknowledge that any modifications made by TADSA to my equipment may affect the product warranty.</p><section class="quote-approval"><h2>Quote approval</h2><p>Client or authorised representative name: __________________________________________</p><p>Signature: __________________________________ Date: _____________________________</p><p>Approval refers to quote revision '+escape(q.version)+'. Changes to scope or cost require a revised quote and renewed approval.</p></section><h2>Invoice instructions</h2>'+blank('Make the invoice out to',funder.name)+blank('Send the invoice to (email address)',funder.email)+blank('Purchase order or agreement / service booking number','')+'<p>Return the completed acceptance to TADSA using the issuer contact details above. Completing this form does not itself record approval, issue an invoice or confirm payment in the application.</p>',{business,logo});
+export function clientQuoteDocument(project,current,client,business={},_plan={},_payer=null,logo=''){
+ const quote=assertCurrentClientQuote(current);
+ const quoteDate=quote.at?.slice(0,10),expires=quoteValidUntil(quote.at);
+ const name=client?.person?.name||project.clientName;
+ const scope=quotedWork(project,quote);
+ const facts=(business.abn?record('ABN',business.abn):'')+
+  (name?record('Prepared for',name):'')+
+  (quoteDate?record('Quote date',quoteDate):'')+(expires?record('Valid until',expires):'');
+ const description='<h2>Description of work</h2><p style="white-space:pre-line">'+escape(scope)+'</p>'+
+  (quote.notes?'<p style="white-space:pre-line">'+escape(quote.notes)+'</p>':'');
+ const acceptance='<section class="quote-approval"><h2>Acceptance</h2><p>I accept this quote. I acknowledge that modifications made by TADSA to my equipment may affect the product warranty.</p>'+
+  '<p>Name: __________________________________________</p><p>Signature: __________________________________ Date: __________________</p></section>';
+ return htmlDocument('Quote — '+project.reference+' / revision '+quote.version,facts+description+
+  record('Quoted total',money(quote.totalCents)+' AUD')+acceptance,{business,logo});
 }
 function savedCostReturn(current,revision){
  const returns=current.state?.costReturns??[];
@@ -300,18 +314,35 @@ export function renderFinancePack(parent,project,lifecycle,options={}){
  field(controls,'Finance pack purpose',d,'purpose','text',[['before_work','Before work — approval and payment'],['completion','Completion — costs and reconciliation']]);
  field(controls,'Finance email address',d,'recipient','email');field(controls,'Suggested sending mailbox',d,'mailbox','text',[['pm@tadsa.org.au','Project management — pm@tadsa.org.au'],['fw@tadsa.org.au','Freedom Wheels — fw@tadsa.org.au'],['own','My own mailbox']]);
  const feedback=node('div');section.append(feedback);const buttons=node('div',null,'actions');section.append(buttons);
- const clientControls=node('div',null,'form-grid'),clientDraft={recipient:''};if(includeQuote)section.append(clientControls);
- const clientEmail=field(clientControls,'Client quote email address',clientDraft,'recipient','email');let recipientEdited=false;clientEmail.addEventListener('input',()=>recipientEdited=true);
- clientControls.append(node('p','Review the recipient and attach the downloaded quote yourself. Preparing a draft does not send email or record quote sending or acceptance.','field-help'));
- if(includeQuote)request('clients/'+project.clientId).then(client=>{if(!recipientEdited){clientDraft.recipient=client.person?.email||'';clientEmail.value=clientDraft.recipient;}}).catch(()=>{clientControls.append(node('p','Saved client email could not load. Enter the recipient manually.','field-help'));});
- clientControls.append(action('Prepare client quote email draft',async()=>{try{
-  const read=async()=>{const p=await request('projects/'+project.id);return Promise.all([Promise.resolve(p),request(`projects/${p.id}/lifecycle`),request('clients/'+p.clientId)]);};
-  const before=await read(),[p,current,client]=before;
-  if(!recipientEdited){clientDraft.recipient=client.person?.email||'';clientEmail.value=clientDraft.recipient;}
-  const draft=clientQuoteDraft(p,current,clientDraft.recipient);
-  assertStableDocumentSnapshot(before,await read());
-  const a=node('a');a.href=draft.href;a.click();feedback.replaceChildren(notice('Email draft prepared. Review the recipient and quote revision, choose your sending mailbox, and attach the quote manually. Nothing was sent or recorded as sent.'));
- }catch(e){feedback.replaceChildren(notice(e.message,true));}}));
+ if(includeQuote){
+  const clientControls=node('div',null,'form-grid'),clientDraft={recipient:''},preview=node('div');
+  section.append(clientControls);
+  const clientEmail=field(clientControls,'Client quote email address',clientDraft,'recipient','email');
+  clientEmail.maxLength=254;
+  let recipientEdited=false,draftVersion=0;
+  clientEmail.addEventListener('input',()=>{recipientEdited=true;draftVersion++;preview.replaceChildren();});
+  request('clients/'+project.clientId).then(client=>{
+   if(!recipientEdited)clientEmail.value=clientDraft.recipient=client.person?.email||'';
+  }).catch(()=>{clientControls.append(node('p','Enter the client’s email address to prepare a draft.','field-help'));});
+  const readDraft=async()=>{
+   const p=await request('projects/'+project.id);
+   return Promise.all([p,request('projects/'+p.id+'/lifecycle'),request('clients/'+p.clientId)]);
+  };
+  clientControls.append(action('Prepare client quote email draft',async()=>{
+   const version=++draftVersion,isCurrent=()=>version===draftVersion&&clientControls.isConnected;
+   preview.replaceChildren();
+   try{
+    const reviewed=await readDraft();if(!isCurrent())return;
+    const [p,current,client]=reviewed;
+    assertStableDocumentSnapshot(reviewed,reviewed);
+    if(assertCurrentClientQuote(current).version!==lifecycle.state?.quotes?.at(-1)?.version)throw Error('The quote revision changed. Reopen the project and review the current quote.');
+    if(!recipientEdited)clientEmail.value=clientDraft.recipient=client.person?.email||'';
+    const address=clientDraft.recipient.trim(),draft=clientQuoteDraft(p,current,address);
+    showMail(preview,address,draft.subject,draft.body,'Attach the downloaded quote for this revision before sending. Record the send in the workflow afterwards.',
+     async()=>assertStableDocumentSnapshot(reviewed,await readDraft()),isCurrent,'quote');
+   }catch(error){if(isCurrent())preview.replaceChildren(notice(error.message,true));}
+  }),preview);
+ }
  if(!options.quoteOnly)renderSavedDocumentDownloads(section,project,{costReturn:Boolean(lifecycle.state?.costReturns?.length),returns:lifecycle.state?.costReturns,summaries:lifecycle.state?.costSummaries,memberCosts:usesTeamCostSummary(lifecycle)});
  if(!options.quoteOnly){
   if(options.openAssessment&&!availability?.assessment)section.append(action('Prepare assessment documents and emails',options.openAssessment));
@@ -342,5 +373,5 @@ export function renderFinancePack(parent,project,lifecycle,options={}){
   download(storedZip(entries),safeName(p.reference)+'-finance-'+d.purpose+'.zip');feedback.replaceChildren(notice('Pack downloaded with project records and documents. Review it before sharing; attach it manually to your email.'));
  }catch(e){feedback.replaceChildren(notice(e.message,true));}}));
  if(!options.quoteOnly)buttons.append(action('Prepare email draft',()=>{const recipient=d.recipient.trim();if(!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(recipient)){feedback.replaceChildren(notice('Enter the Finance email address first.',true));return;}const subject=`TADSA ${project.reference} — ${d.purpose==='before_work'?'approval and payment':'final costs and reconciliation'}`;const body=`Please review the Finance pack for project ${project.reference}: ${project.title}.\n\n[Attach the downloaded Finance pack before sending.]\n\nPlease return confirmation and your reference so the project record can be updated.`;const a=node('a');a.href=`mailto:${encodeURIComponent(recipient)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;a.click();feedback.replaceChildren(notice(`If your email app opened, choose ${d.mailbox==='own'?'your own mailbox':d.mailbox} as the sender and attach the downloaded pack. A browser cannot select the From account or attach files automatically.`));}));
- if(includeQuote)buttons.append(action('Download client quote',async()=>{try{const readQuote=async()=>{const p=await request('projects/'+project.id),coordination=p.coordination??{},payer=coordination.payerId&&['person','organisation'].includes(coordination.fundingStatus)?request((coordination.fundingStatus==='person'?'people/':'organisations/')+coordination.payerId):Promise.resolve(null);return Promise.all([Promise.resolve(p),request(`projects/${p.id}/lifecycle`),request('business-settings'),request('clients/'+p.clientId),request(`projects/${p.id}/work-plan`),payer]);};const [snapshot,logo]=await Promise.all([readQuote(),readDocumentLogo()]);const [p,current,business,client,plan,payer]=snapshot;const q=assertCurrentClientQuote(current);const html=clientQuoteDocument(p,current,client,business,plan,payer,logo);const after=await readQuote();if(p.version!==current.version||JSON.stringify(snapshot)!==JSON.stringify(after))throw Error('Project changed while preparing the quote. Please download it again.');download(new Blob([html],{type:'text/html'}),safeName(project.reference)+'-quote-'+q.version+'.html');feedback.replaceChildren(notice('Quote downloaded. Open it to review or print to PDF before sharing.'));}catch(e){feedback.replaceChildren(notice(e.message,true));}}));
+ if(includeQuote)buttons.append(action('Download client quote',async()=>{try{const readQuote=async()=>{const p=await request('projects/'+project.id);return Promise.all([p,request('projects/'+p.id+'/lifecycle'),request('business-settings'),request('clients/'+p.clientId)]);};const [snapshot,logo]=await Promise.all([readQuote(),readDocumentLogo()]);const [p,current,business,client]=snapshot;const q=assertCurrentClientQuote(current);if(q.version!==lifecycle.state?.quotes?.at(-1)?.version)throw Error('The quote revision changed. Reopen the project and review the current quote.');const html=clientQuoteDocument(p,current,client,business,undefined,undefined,logo);const after=await readQuote();if(p.version!==current.version||JSON.stringify(snapshot)!==JSON.stringify(after))throw Error('Project changed while preparing the quote. Please download it again.');download(new Blob([html],{type:'text/html'}),safeName(project.reference)+'-quote-'+q.version+'.html');feedback.replaceChildren(notice('Quote downloaded. Open it to review or print to PDF before sharing.'));}catch(e){feedback.replaceChildren(notice(e.message,true));}}));
 }

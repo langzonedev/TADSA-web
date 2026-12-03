@@ -1,6 +1,8 @@
+import {showMail} from './mail-draft.js';
 import {node,action,field,editor,link,notice,request,downloadProjectFile} from './project-care.js';
 import {assessmentRequestDocument,assertStableDocumentSnapshot} from './finance-pack.js';
-import {assessmentWordFile,reportParagraphs,requestParagraphs} from './assessment-word.js';
+import {assessmentWordFile,requestParagraphs} from './assessment-word.js';
+import {assessmentExcelFile} from './assessment-excel.js';
 import {projectMatchLocation} from './technician-location-model.js';
 import {referralAssessmentInstructions} from './website-referral.js';
 import {residentialAddressText} from './client-address.js';
@@ -20,7 +22,8 @@ function documentContent(context,instructions){
  const visit=target.source==='client-residential'?residentialAddressText(client.details):[target.address,target.suburb,target.postcode&&!String(target.address).includes(target.postcode)?target.postcode:''].filter(Boolean).join(', ');
  const html=assessmentRequestDocument(project,current,client,{...details,assessmentInstructions:instructions,assessmentVisitAddress:visit},{business});
  const team=project.relationships.filter(r=>r.role==='Technician').map(r=>r.name).join(', ');
- return {requestRows:requestParagraphs(html),reportRows:reportParagraphs(project,client,visit,team)};
+ return {requestRows:requestParagraphs(html),reportDetails:{reference:String(project.reference),title:project.title,
+  client:client.person?.name||project.clientName,technicians:team||'To be confirmed',visit:visit||'Visit address to be confirmed',work:project.summary||'To be confirmed'}};
 }
 function previewRows(panel,rows,close){
  const back=action('Back to assessment',close);panel.replaceChildren(back);
@@ -40,10 +43,10 @@ function renderPreparation(parent,project,current,admin,templates){
  let previewContext;
  editor(parent,'assessment-pack/'+project.id,initial,'Prepare the assessment documents',(form,d)=>{
   const instructions=field(form,'Instructions to the technical member',d,'instructions','textarea');instructions.required=true;instructions.maxLength=2000;
-  const choices=[['0','CRM report form · filled in with this client and project']];
+  const choices=[['0','CRM Excel report · filled in with this client and project']];
   if(latest)choices.push([String(latest.revision),latest.name+' · TADSA blank, revision '+latest.revision]);
   field(form,'Report form to send',d,'reportTemplateRevision','text',choices);
-  form.append(node('p',latest?'The CRM form fills in the project details. Choosing TADSA’s own blank keeps the uploaded document as supplied.':'The CRM provides an editable Word report with the client and project already filled in.','field-help'));
+  form.append(node('p',latest?'The CRM Excel report fills in the project details. Choosing TADSA’s own blank keeps the uploaded file as supplied.':'The CRM provides an editable Excel report with the client and project already filled in.','field-help'));
   if(admin.documentFolderUrl){const a=node('a','Open project SharePoint folder');a.href=admin.documentFolderUrl;a.target='_blank';a.rel='noopener noreferrer';form.append(a);}
   const message=node('div');const view=action('Preview assessment request',async()=>{
    try{if(!instructions.reportValidity())return;const before=await readContext(project.id);const content=documentContent(before,d.instructions);assertStableDocumentSnapshot(before,before);previewContext=before;
@@ -52,12 +55,12 @@ function renderPreparation(parent,project,current,admin,templates){
   });
   form.append(view,message,preview);
  },path+'/assessment-pack','POST',async d=>{
-  const before=await readContext(project.id),{requestRows,reportRows}=documentContent(before,d.instructions);
+  const before=await readContext(project.id),{requestRows,reportDetails}=documentContent(before,d.instructions);
   if(previewContext&&JSON.stringify(previewContext)!==JSON.stringify(before))throw Error('Project or client details changed since the preview. Preview the assessment request again before saving.');
   const reference=String(project.reference).replace(/[^a-zA-Z\d_-]/g,'_');
   const reportTemplateRevision=Number(d.reportTemplateRevision);
   const [requestFile,reportFile]=await Promise.all([assessmentWordFile(reference+'-assessment-request.docx',requestRows),
-   reportTemplateRevision===0?assessmentWordFile(reference+'-assessment-report.docx',reportRows):null]);
+   reportTemplateRevision===0?assessmentExcelFile(reference+'-assessment-report.xlsx',reportDetails):null]);
   assertStableDocumentSnapshot(before,await readContext(project.id));
   return {requestId:d.requestId,version:d.version,instructions:d.instructions,reportTemplateRevision,requestFile,reportFile};
  },{saveLabel:'Save assessment documents to Project files',async reviewConflict(){
@@ -99,68 +102,6 @@ function recipientFields(parent,label,choices,preferred=''){
  }};
 }
 
-async function openMailWindow(href,useDraft,feedback){
- // Reserve the tab while the click is active, before checking the saved recipients.
- const handoff=window.open('about:blank','_blank');
- if(!handoff){feedback.textContent='Your browser blocked the email window. Copy the fields into a new email, or allow pop-ups for the CRM and try again.';return;}
- handoff.opener=null;
- const tab=handoff.document;
- tab.documentElement.lang='en-AU';tab.title='Assessment email · TADSA';
- const style=tab.createElement('link');style.rel='stylesheet';style.href=new URL('./customer-feedback.css',import.meta.url).href;
- const viewport=tab.createElement('meta');viewport.name='viewport';viewport.content='width=device-width, initial-scale=1';
- tab.head.append(viewport,style);tab.body.className='assessment-mail-handoff';
- const heading=tab.createElement('h1'),progress=tab.createElement('p'),back=tab.createElement('button');
- heading.textContent='Assessment email';progress.setAttribute('role','status');progress.textContent='Checking the project and recipient details…';
- back.type='button';back.textContent='Return to assessment';back.onclick=()=>handoff.close();
- tab.body.append(heading,progress,back);
- const isHandoffTab=()=>{try{return !handoff.closed&&handoff.document===tab;}catch{return false;}};
- let launched=false;
- try{
-  await useDraft(()=>{
-   if(handoff.closed){feedback.textContent='Email window closed. Open it again or copy the fields below.';return;}
-   if(!isHandoffTab())return;
-   progress.textContent='Continue in your email app. If it did not open, return to the assessment to try again or copy the fields into webmail.';
-   handoff.location.replace(href);launched=true;
-   feedback.textContent='If your email app did not open, copy the fields into a new email.';
-  });
- }finally{
-  if(!launched&&isHandoffTab())handoff.close();
- }
-}
-
-function showMail(parent,address,subject,body,nextStep,validate,isCurrent){
- const message=node('div',null,'assessment-mail-draft');
- const feedback=node('p',null,'field-help');
- feedback.setAttribute('role','status');
- const current=()=>isCurrent()&&message.isConnected;
- let checking=false;
- async function useDraft(use){
-  if(checking||!current())return;
-  checking=true;
-  try{await validate();if(current())await use();}
-  catch(error){if(isCurrent())parent.replaceChildren(notice(error.message,true));}
-  finally{checking=false;}
- }
- const open=action('Open in email app',()=>{
-  if(checking||!current())return;
-  const href='mailto:'+encodeURIComponent(address)+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body);
-  return openMailWindow(href,useDraft,feedback);
- });
- message.append(node('h4','Review email draft'),open,node('p','For webmail, copy each field into a new email. '+nextStep,'field-help'));
- for(const [label,copyLabel,value] of [['To','recipient',address],['Subject','subject',subject],['Message','message',body]]){
-  const row=node('div',null,'assessment-mail-field'),wrapper=node('label',null,'workflow-field');
-  const input=node(label==='Message'?'textarea':'input');input.readOnly=true;input.value=value;
-  if(label==='Message')input.rows=6;
-  wrapper.append(node('span',label,'field-label'),input);
-  const copy=action('Copy '+copyLabel,()=>useDraft(async()=>{
-   try{await navigator.clipboard.writeText(value);feedback.textContent=label+' copied.';}
-   catch{input.focus();input.select();feedback.textContent=label+' selected. Use the Copy command on your device.';}
-  }));
-  row.append(wrapper,copy);message.append(row);
- }
- message.append(feedback);parent.replaceChildren(message);
-}
-
 function renderDispatch(parent,project,current,client,files,options){
  const state=current.state,pack=state.assessmentPack;if(!pack)return;
  const requestFile=files.items.find(f=>f.id===pack.requestFileId),reportFile=files.items.find(f=>f.id===pack.reportFileId);
@@ -172,6 +113,7 @@ function renderDispatch(parent,project,current,client,files,options){
  if(options.openFiles)bar.append(action('Open Project files',options.openProjectFiles||options.openFiles));
  if(!held(current))bar.append(action('Review or amend instructions',()=>parent.querySelector('textarea[aria-label="Instructions to the technical member"]')?.focus()));
  box.append(node('p','Download the saved request and report form and attach both to the technician’s email. Save any revised instructions before sending.'),bar,feedback);
+ if(pack.reportTemplateRevision===0&&reportFile.name.toLowerCase().endsWith('.docx')&&!held(current))box.append(node('p','This saved pack has the earlier Word report. Saving a new pack creates an Excel report and requires a new send confirmation.','field-help'));
  if(state.assessmentDispatch)box.append(node('p','Assessment request recorded as sent to '+state.assessmentDispatch.technicianName+' on '+state.assessmentDispatch.sentOn+'.'));
  if(held(current))return;
  const team=project.relationships.filter(r=>r.role==='Technician'&&r.type==='person');

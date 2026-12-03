@@ -1,7 +1,27 @@
 {
-  "sourceRevision": "7334baaac7f8cc6121c6bee09e30343eb13495ea",
+  "sourceRevision": "dc066c6648a69fcd02a686903e69b05297e81cbc",
   "note": "Content hashes are authoritative; source working tree may contain the current uncommitted integration.",
   "files": {
+    "spreadsheet-file.js": {
+      "source": "public/spreadsheet-file.js",
+      "sha256": "aae38e3378ae9ca60b705d4383b3bdf14b52d8a2ae239a060f69791bf605af68",
+      "transform": null
+    },
+    "assessment-excel.js": {
+      "source": "public/assessment-excel.js",
+      "sha256": "0d6f4f3e1ae50dbed1e65ce826c7a81d73db79a22be460229ecd245cb53b2461",
+      "transform": null
+    },
+    "assets/assessment-report.xlsx": {
+      "source": "public/assets/assessment-report.xlsx",
+      "sha256": "1fe06943e24105aa81dd7a035728988bc396d4d3ade5aea8eaf5d712c96f9e0f",
+      "transform": null
+    },
+    "mail-draft.js": {
+      "source": "public/mail-draft.js",
+      "sha256": "684f5945692b2802d31f4c241f3d70ff8dcd45d57fddbf5c4b1d98740fea32a2",
+      "transform": null
+    },
     "attachment-name.js": {
       "source": "public/attachment-name.js",
       "sha256": "13d9f052e5b851602fabda19740c09122f60b5cbbb609ebbbf25efab01562df3",
@@ -34,12 +54,12 @@
     },
     "assessment-pack-model.js": {
       "source": "public/assessment-pack-model.js",
-      "sha256": "56b39a88d4c3514215f6fc21afc9a6b5c5028199a3cffd90a318a75fca002516",
+      "sha256": "da001781eb8e744ad7b976485752f2d7f6660ae1a91452de19fae4efc53ec7e1",
       "transform": null
     },
     "assessment-workspace.js": {
       "source": "public/assessment-workspace.js",
-      "sha256": "d4ad01c1b49b1a4316cf60b0a894b87296185b82b86a08b434f83b7bb6eaf39f",
+      "sha256": "3ac8cf01ce6252338497dc5d15013cd5cfec56e243a6c51129a8d12729ac9a85",
       "transform": null
     },
     "website-referral.js": {
@@ -219,17 +239,17 @@
     },
     "lifecycle-model.js": {
       "source": "public/lifecycle-model.js",
-      "sha256": "a1e328d1f579c676945436f11fecf7703db23b0973ada3830373720bd7fbfd34",
+      "sha256": "1bc4c3df710a55ed666f0cc747eb67e84201e6e1a8a113ed38f354a579137ee1",
       "transform": null
     },
     "lifecycle-validation.js": {
       "source": "public/lifecycle-validation.js",
-      "sha256": "b2e14f19d451498270436ed78770ba81bcea3e4e4b6e1ef5cdc04ad9059fb0fa",
+      "sha256": "547da9f1d96901d691989ad1d68b473c9564b92382baaf8d64235db3d57b25a4",
       "transform": null
     },
     "project-lifecycle.js": {
       "source": "public/project-lifecycle.js",
-      "sha256": "4eae798cc68758678888d2c6d0c7fb185900e63826456985e449eab412596a6c",
+      "sha256": "6e0d08e761b56a91ccb48b8747c640f311140c2c5ff083a06079fae10042dedd",
       "transform": null
     },
     "technician-returns.js": {
@@ -239,7 +259,7 @@
     },
     "finance-pack.js": {
       "source": "public/finance-pack.js",
-      "sha256": "a9a4d507581a6bbf01f08726934b0f0aac8585fa9296c82170080033c22732b3",
+      "sha256": "feef1957c9455a7e871d3f6257943543faba0a8d57f8655f7289dda61820ac16",
       "transform": null
     },
     "technician-credentials.js": {
@@ -274,7 +294,7 @@
     },
     "app.js": {
       "source": "public/app.js",
-      "sha256": "32814b036354aed0ea19f8141abea00ec7341800744f301a8de42c144940810d",
+      "sha256": "37897ae018b83564addb7369cd9d31a5d2fec51e9680ac885132b7b467cf9271",
       "transform": null
     },
     "settings.js": {
@@ -284,7 +304,7 @@
     },
     "assessment-templates.js": {
       "source": "public/assessment-templates.js",
-      "sha256": "ac26f9de0b2f14d4f98b52dbff1b17f06f0f85eeb9072f47381dbdbd2508f1f4",
+      "sha256": "b8599bcb3538edc207b81c3375741183485b098ef8f8af90cb43cfdc1b52870e",
       "transform": null
     },
     "appearance.js": {
@@ -299,7 +319,7 @@
     },
     "operations.js": {
       "source": "public/operations.js",
-      "sha256": "76a75d475b954c7b73dca41acb72cfe0dd212f36bbd97211385596e9dd1b3c36",
+      "sha256": "c96d6b792df6f05563d880a9e979d32499c5027628f4307eca0d5c1cd65b3d35",
       "transform": null
     },
     "client-details.js": {
@@ -329,7 +349,7 @@
     },
     "project-care.js": {
       "source": "public/project-care.js",
-      "sha256": "2fb396d6324d56d088708098c5f6848bfe85152e9eae7f92dc3558f9d86c610e",
+      "sha256": "2fdaa9de3b38a3b8ac0aa337bdf54295b9b72b204be78d94f58d95610ecd182b",
       "transform": null
     },
     "styles.css": {
@@ -365,5 +385,5 @@
       "transform": "Replace boot entry with device adapter and PWA metadata; truthful device storage disclosure"
     }
   },
-  "shellHash": "9b28e16bc33b36354e17cfcda3ca6e52703675eecfefe444af16aeeb3b0011d3"
+  "shellHash": "dc9a773691370e2a835c95e2a9af38eceffd8dea9e2fd7283bac3b098cc62c83"
 }
