@@ -36,6 +36,76 @@ function costMember(members,id){
  return {id,name:text(member.name,120)};
 }
 const currentQuote=s=>s.quotes.at(-1);
+export const missingQuoteScopeMessage='The original work description for this quote revision could not be verified. The saved pricing and history remain available. Return to Costing and quote and save a new reviewed revision before sending it.';
+
+function matchingQuoteEvent(event,quote){
+ return event?.action==='quote'&&event.data?.version===quote.version&&
+  event.at===quote.at&&event.data.at===quote.at&&event.data.totalCents===quote.totalCents;
+}
+
+function agreedScope(values){
+ if(!values.length||values.some(value=>typeof value!=='string'||!value.trim()))return null;
+ const scope=values[0].trim();
+ return values.every(value=>value.trim()===scope)?scope:null;
+}
+
+export function quoteScopeMissing(quote){
+ const value=quote?.workDescription;
+ return value==null||typeof value==='string'&&!value.trim();
+}
+
+export function quoteRevisionScope(current,quote=current?.state?.quotes?.at(-1)){
+ if(!quote)return null;
+ const events=(current.state?.history??[]).filter(event=>event.action==='quote'&&event.data?.version===quote.version);
+ if(events.length>1||events.some(event=>!matchingQuoteEvent(event,quote)))return null;
+ const values=[quote,...events.map(event=>event.data)].filter(record=>!quoteScopeMissing(record)).map(record=>record.workDescription);
+ const recovered=current.historicalQuoteScopes??{};
+ if(Object.hasOwn(recovered,quote.version))values.push(recovered[quote.version]);
+ return agreedScope(values);
+}
+
+// Earlier client quotes printed the project summary at the time. Only immutable
+// project evidence, anchored to the same saved quote event, can reconstruct it.
+export function recoverHistoricalQuoteScopes(state,audit,creationScopes=[]){
+ const recovered={};
+ const time=row=>row.auditOrder??Date.parse(row.at);
+ const created=audit.filter(row=>row.action==='Project created');
+ const edits=audit.filter(row=>row.action==='Project updated'&&Object.hasOwn(row.changes??{},'summary')).map(row=>{
+  const change=row.changes.summary;
+  // Earlier device audit entries retained only the value after a save.
+  return typeof change==='string'?{time:time(row),to:change}:{time:time(row),from:change?.from,to:change?.to};
+ }).sort((a,b)=>a.time-b.time);
+ const validEdits=edits.every((edit,index)=>{
+  const previous=edits[index-1];
+  return Number.isFinite(edit.time)&&typeof edit.to==='string'&&
+   (!Object.hasOwn(edit,'from')||typeof edit.from==='string')&&
+   (!previous||(previous.time<edit.time&&(edit.from===undefined||previous.to===edit.from)));
+ });
+ for(const quote of state?.quotes??[]){
+  if(!quoteScopeMissing(quote))continue;
+  const rows=audit.filter(row=>row.action==='Project lifecycle: quote'&&row.changes?.event?.data?.version===quote.version);
+  if(!rows.length)continue;
+  if(rows.length!==1||!matchingQuoteEvent(rows[0].changes.event,quote)){
+   recovered[quote.version]=null;
+   continue;
+  }
+  const snapshot=rows[0].changes.event.data;
+  if(!quoteScopeMissing(snapshot)){
+   recovered[quote.version]=agreedScope([snapshot.workDescription]);
+   continue;
+  }
+  const boundary=time(rows[0]);
+  if(!Number.isFinite(boundary)||!validEdits||edits.some(edit=>edit.time===boundary))continue;
+  const before=edits.findLast(edit=>edit.time<boundary);
+  const after=edits.find(edit=>edit.time>boundary);
+  const values=[];
+  if(before)values.push(before.to);
+  else if(created.length===1&&time(created[0])<boundary)values.push(...creationScopes);
+  if(after&&Object.hasOwn(after,'from'))values.push(after.from);
+  if(values.length)recovered[quote.version]=agreedScope(values);
+ }
+ return recovered;
+}
 const readyAssessment=s=>s.assessmentDecision&&(!s.assessmentDecision.required||s.assessment);
 export function awaitingAssessmentReport(state){
  if(!state||state.stage!=='assessment'||state.assessmentDecision?.required!==true||state.assessment||state.closed||state.cancellation)return false;
@@ -141,7 +211,7 @@ export function applyLifecycle(previous,action,data,context){
    const lines=data.lines.map(l=>{exact(l,['type','description','quantityMilli','unitPriceCents']);if(!lifecycleCostTypes.includes(l.type)||!Number.isSafeInteger(l.quantityMilli)||l.quantityMilli<1||l.quantityMilli>1000000||!Number.isSafeInteger(l.unitPriceCents)||l.unitPriceCents<0||l.unitPriceCents>100000000)fail('Use valid quote types, quantities and integer-cent prices.');const amountCents=Math.round(l.quantityMilli*l.unitPriceCents/1000);return {type:l.type,description:text(l.description,300),quantityMilli:l.quantityMilli,unitPriceCents:l.unitPriceCents,amountCents};});const totalCents=lines.reduce((n,l)=>n+l.amountCents,0);if(totalCents>1000000000)fail('Quote total is too large.');let pricing;if(Object.hasOwn(data,'pricing')){const p=data.pricing;exact(p,['serviceHoursMilli','serviceRateCents','serviceChargeCents','adjustmentReason','approvedBy','approvalReference','approvedOn','invoiceBeforeBuild','fundingUncertain','invoiceReason']);if(!Number.isSafeInteger(p.serviceHoursMilli)||p.serviceHoursMilli<0||p.serviceHoursMilli>20000000||!Number.isSafeInteger(p.serviceRateCents)||p.serviceRateCents<0||p.serviceRateCents>100000000||!Number.isSafeInteger(p.serviceChargeCents)||p.serviceChargeCents<0||p.serviceChargeCents>1000000000)fail('Enter valid estimated service hours, rate and approved service charge.');const labour=lines.filter(l=>l.type==='labour');if(p.serviceChargeCents!==labour.reduce((n,l)=>n+l.amountCents,0)||p.serviceHoursMilli!==labour.reduce((n,l)=>n+l.quantityMilli,0))fail('The approved service charge and hours must match the labour / service quote lines.');if(context.labourRateCents!==undefined&&p.serviceRateCents!==context.labourRateCents)fail('Use the saved project service rate as the adjustment baseline.');if(typeof p.invoiceBeforeBuild!=='boolean'||typeof p.fundingUncertain!=='boolean')fail('Record the invoice-before-build and funding confidence decisions.');if((requiresBuildPayment(s,context)||p.fundingUncertain)&&!p.invoiceBeforeBuild)fail('This project requires invoice-before-build and confirmed payment; the requirement cannot be removed by a quote revision.');const baselineServiceChargeCents=Math.round(p.serviceHoursMilli*p.serviceRateCents/1000);pricing={...p,adjustmentReason:text(p.adjustmentReason,2000,p.serviceChargeCents!==baselineServiceChargeCents),approvedBy:text(p.approvedBy,120),approvalReference:text(p.approvalReference,300),approvedOn:occurredOn(p.approvedOn),invoiceReason:text(p.invoiceReason,2000,p.invoiceBeforeBuild),baselineServiceChargeCents,verification:'operator-recorded-manager-approval'};if(pricing.invoiceBeforeBuild)s.invoiceBeforeBuildRequired=true;}value={version:(currentQuote(s)?.version??0)+1,lines,totalCents,notes:text(data.notes,2000,false),at,actor};if(context.projectDescription!==undefined)value.workDescription=text(context.projectDescription,2000,false);if(pricing)value.pricing=pricing;clearFollowingQuote(s);s.revisionRequested=null;s.quotes.push(value);break;
   }
   case 'peerReview':exact(data,['quoteVersion','reviewerId','approved','notes']);if(s.revisionRequested||!currentQuote(s)||data.quoteVersion!==currentQuote(s).version)fail('Review the current quote version.');if(s.acceptance||s.work&&s.work.status!=='paused')fail('Request a revision before changing an accepted review.');if(typeof data.approved!=='boolean')fail('Record the review decision.');value={quoteVersion:data.quoteVersion,reviewerId:text(data.reviewerId,100),approved:data.approved,notes:text(data.notes),at,actor};s.peerReview=value;if(!data.approved&&!context.legacyPeerReview){value.requiresRevision=true;s.revisionRequested={reason:value.notes,at,actor};}break;
-  case 'issueQuote':exact(data,['quoteVersion','sentOn']);if(context.enforceQuotePolicy===true&&!currentQuote(s)?.pricing)fail('Prepare a quote revision with recorded product manager approval and invoice-before-build review before sending.');if(s.revisionRequested||data.quoteVersion!==currentQuote(s)?.version||(s.schema===1&&(!s.peerReview?.approved||s.peerReview.quoteVersion!==data.quoteVersion)))fail('The current quote needs technical peer review first.');if(s.history.some(e=>e.action==='issueQuote'&&e.data.quoteVersion===data.quoteVersion))fail('This quote revision is already recorded as sent.');value={quoteVersion:data.quoteVersion,sentOn:occurredOn(data.sentOn),at,actor};break;
+  case 'issueQuote':exact(data,['quoteVersion','sentOn']);if(context.enforceQuotePolicy===true&&!currentQuote(s)?.pricing)fail('Prepare a quote revision with recorded product manager approval and invoice-before-build review before sending.');if(s.revisionRequested||data.quoteVersion!==currentQuote(s)?.version||(s.schema===1&&(!s.peerReview?.approved||s.peerReview.quoteVersion!==data.quoteVersion)))fail('The current quote needs technical peer review first.');if(s.history.some(e=>e.action==='issueQuote'&&e.data.quoteVersion===data.quoteVersion))fail('This quote revision is already recorded as sent.');if(Object.hasOwn(context,'historicalQuoteScopes')&&!quoteRevisionScope({state:s,historicalQuoteScopes:context.historicalQuoteScopes}))fail(missingQuoteScopeMessage);value={quoteVersion:data.quoteVersion,sentOn:occurredOn(data.sentOn),at,actor};break;
   case 'acceptQuote':exact(data,['quoteVersion','acceptedBy','reference','date']);if(data.quoteVersion!==currentQuote(s)?.version||s.revisionRequested||(s.schema===1&&(!s.peerReview?.approved||s.peerReview.quoteVersion!==data.quoteVersion)))fail('The current quote needs technical peer review first.');if(s.schema===2&&!s.history.some(e=>e.action==='issueQuote'&&e.data.quoteVersion===data.quoteVersion))fail('Record when the current quote was sent before accepting it.');if(s.acceptance)fail('Client acceptance is already recorded; request a revision to change it.');value={quoteVersion:data.quoteVersion,acceptedBy:text(data.acceptedBy,120),reference:text(data.reference,300),date:s.schema===2?occurredOn(data.date):day(data.date),at,actor};s.acceptance=value;break;
   case 'returnTo':{
    exact(data,['target','reason']);if(!lifecycleReturnTargets(s).includes(data.target))fail('Choose an earlier completed workflow step.');value={target:data.target,reason:text(data.reason)};if(s.schema===2){const index=schema2ReturnStages.indexOf(data.target);if(index<=3){clearFollowingQuote(s);s.revisionRequested={reason:value.reason,at,actor};}if(index<=2)s.assessmentReview=null;if(index<=1)s.assessment=null;if(index===0)s.assessmentDecision=null;if(index<=4){s.acceptance=null;s.workRequest=null;}if(index===5)s.workRequest=null;if(index<=6&&s.work)s.work={...s.work,status:'paused'};if(index<=7)s.signoff=null;if(index<=8)s.financeHandoff=null;s.financeFinalisation=null;s.closed=null;break;}const index=returnStages.indexOf(data.target);

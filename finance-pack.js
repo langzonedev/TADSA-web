@@ -1,7 +1,7 @@
 import {showMail} from './mail-draft.js';
 import {node,action,field,notice,request,downloadProjectFile} from './project-care.js';
 import {residentialAddressText} from './client-address.js';
-import {awaitingAssessmentReport,hasMemberCosts,lifecycleGate,lifecycleCostLabels} from './lifecycle-model.js';
+import {awaitingAssessmentReport,hasMemberCosts,lifecycleGate,lifecycleCostLabels,missingQuoteScopeMessage,quoteRevisionScope} from './lifecycle-model.js';
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=c=>new Intl.NumberFormat('en-AU',{style:'currency',currency:'AUD'}).format((c??0)/100);
 export function storedZip(files){
@@ -92,21 +92,25 @@ export function invoiceSummary(invoices=[],payments=[]){
 function quoteTable(quote,totalLabel='Estimate total',showTaxNote=true){return quote?`<table><thead><tr><th>Item</th><th>Quantity</th><th>Rate</th><th>Amount</th></tr></thead><tbody>${quote.lines.map(l=>`<tr><td>${escape(l.description)}${l.type?' ('+escape(lifecycleCostLabels[l.type]??l.type)+')':''}</td><td>${escape((l.quantityMilli??1000)/1000)}</td><td>${escape(money(l.unitPriceCents??l.amountCents))}</td><td>${escape(money(l.amountCents??Math.round(l.quantityMilli*l.unitPriceCents/1000)))}</td></tr>`).join('')}</tbody></table>${record(totalLabel,money(quote.totalCents))}${quote.pricing?record('Service charge included in the total',money(quote.pricing.serviceChargeCents))+record('Invoice before build',quote.pricing.invoiceBeforeBuild?'Payment required before purchasing or building':'Final invoice after completion'):''}${showTaxNote?'<p class="muted">AUD. Tax treatment must be confirmed before issuing a final financial document. Synthetic demonstration only.</p>':''}`:'<p>No quote recorded.</p>';}
 export function assertCurrentClientQuote(current){
  if(current.state?.cancellation||current.state?.revisionRequested)throw Error('This quote is cancelled or awaiting revision. Save a current quote before preparing it for the client.');
- const quote=current.state?.quotes?.at(-1);if(!quote)throw Error('Save a quote revision first.');if(current.quotePolicyRequired&&!quote.pricing)throw Error('Prepare a reviewed quote revision with recorded product manager approval before sending or downloading it for the client. Historical quotes remain in the project record.');return quote;
+ const quote=current.state?.quotes?.at(-1);
+ if(!quote)throw Error('Save a quote revision first.');
+ if(current.quotePolicyRequired&&!quote.pricing)throw Error('Prepare a reviewed quote revision with recorded product manager approval before sending or downloading it for the client. Historical quotes remain in the project record.');
+ const scope=quoteRevisionScope(current,quote);
+ if(!scope)throw Error(missingQuoteScopeMessage);
+ return scope===quote.workDescription?quote:{...quote,workDescription:scope};
+}
+export function clientQuoteUnavailableReason(current){
+ try{assertCurrentClientQuote(current);return '';}catch(error){return error.message;}
 }
 export function assertStableDocumentSnapshot(before,after){
  const [project,current,,details]=before;
  if(project.version!==current.version||(details&&details.version!==project.version)||JSON.stringify(before)!==JSON.stringify(after))throw Error('Project or supporting records changed while preparing the document. Please prepare it again.');
 }
-function quotedWork(project,quote){
- return quote.workDescription??(project.summary?.trim()||project.title||'');
-}
 export function clientQuoteDraft(project,current,recipient){
  const quote=assertCurrentClientQuote(current),email=String(recipient??'').trim();
  if(email.length>254||!/^[^\s@<>,;?&#]+@[^\s@<>,;?&#]+\.[^\s@<>,;?&#]+$/.test(email))throw Error('Enter one valid client email address first.');
  const subject=`TADSA ${project.reference} — quote revision ${quote.version}`;
- const work=quotedWork(project,quote);
- const body=['Hello,','Please find your TADSA quote attached.',work,'Quoted total: '+money(quote.totalCents)+' AUD.','Please reply if you would like to go ahead or have any questions.','Kind regards,\nTADSA'].filter(Boolean).join('\n\n');
+ const body=['Hello,','Please find your TADSA quote attached.',quote.workDescription,quote.notes,'Quoted total: '+money(quote.totalCents)+' AUD.','Please reply if you would like to go ahead or have any questions.','Kind regards,\nTADSA'].filter(Boolean).join('\n\n');
  return {subject,body,href:`mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`};
 }
 export function quoteValidUntil(at){
@@ -118,11 +122,10 @@ export function clientQuoteDocument(project,current,client,business={},_plan={},
  const quote=assertCurrentClientQuote(current);
  const quoteDate=quote.at?.slice(0,10),expires=quoteValidUntil(quote.at);
  const name=client?.person?.name||project.clientName;
- const scope=quotedWork(project,quote);
  const facts=(business.abn?record('ABN',business.abn):'')+
   (name?record('Prepared for',name):'')+
   (quoteDate?record('Quote date',quoteDate):'')+(expires?record('Valid until',expires):'');
- const description='<h2>Description of work</h2><p style="white-space:pre-line">'+escape(scope)+'</p>'+
+ const description='<h2>Description of work</h2><p style="white-space:pre-line">'+escape(quote.workDescription)+'</p>'+
   (quote.notes?'<p style="white-space:pre-line">'+escape(quote.notes)+'</p>':'');
  const acceptance='<section class="quote-approval"><h2>Acceptance</h2><p>I accept this quote. I acknowledge that modifications made by TADSA to my equipment may affect the product warranty.</p>'+
   '<p>Name: __________________________________________</p><p>Signature: __________________________________ Date: __________________</p></section>';
@@ -298,17 +301,19 @@ export function renderSavedDocumentDownloads(parent,project,{cover=true,costRetu
 // Use the very same guards as document generation. Availability is guidance;
 // each download still reads a fresh stable snapshot before preparing a file.
 export function projectDocumentAvailability(project,current,details={}){
- const reasons={};const client={person:{},details:{}};
- for(const [kind,prepare] of [['assessment',()=>assessmentRequestDocument(project,current,client,details)],['task',()=>technicalTaskRequestDocument(project,current,client,details)],['quote',()=>assertCurrentClientQuote(current)],['cost',()=>costReturnDocument(project,current)]]){
+ const reasons={quote:clientQuoteUnavailableReason(current)};const client={person:{},details:{}};
+ for(const [kind,prepare] of [['assessment',()=>assessmentRequestDocument(project,current,client,details)],['task',()=>technicalTaskRequestDocument(project,current,client,details)],['cost',()=>costReturnDocument(project,current)]]){
   try{prepare();reasons[kind]='';}catch(error){reasons[kind]=error.message;}
  }
  return reasons;
 }
 export function renderFinancePack(parent,project,lifecycle,options={}){
  const availability=options.library?projectDocumentAvailability(project,lifecycle,options.adminDetails):null;
- const includeQuote=!availability?.quote;
+ const quoteUnavailable=availability?.quote??clientQuoteUnavailableReason(lifecycle);
+ const includeQuote=!quoteUnavailable;
  const section=node(options.quoteOnly||options.expanded?'section':'details',null,'care-details');section.append(node(options.quoteOnly||options.expanded?'h3':'summary',options.library?'Project documents and packs':options.quoteOnly?'Reviewed client quote':'Documents and Finance handoff'));parent.append(section);
  if(options.library){section.append(node('p','Download a generated draft to open, review and print it or save it as PDF. Send the Assessment Request to the technical member, then keep their returned assessment report in Project files. The Work Request includes a customer acceptance page. Keep copies of documents actually sent in Project files.','field-help'));const list=node('dl',null,'document-availability');for(const [kind,label] of [['assessment','Assessment Request'],['task','Work Request'],['quote','Client quote'],['cost','Actual cost return']]){const row=node('div');row.append(node('dt',label),node('dd',availability[kind]||'Available from the saved project record'));list.append(row);}section.append(list);}
+ if(!options.library&&quoteUnavailable&&(options.quoteOnly||lifecycle.state?.quotes?.length))section.append(notice(quoteUnavailable));
  if(!options.quoteOnly)section.append(node('p','Prepare a pack for Finance without giving them an app login. Download it, review its contents, then attach it to your email. Nothing is sent automatically.','field-help'));
  const controls=node('div',null,'form-grid'),d={purpose:(project.status==='closed'||lifecycle.state?.work?.status==='complete'||lifecycle.state?.cancellation||lifecycle.state?.closed)?'completion':'before_work',recipient:'',mailbox:'pm@tadsa.org.au'};if(!options.quoteOnly)section.append(controls);
  field(controls,'Finance pack purpose',d,'purpose','text',[['before_work','Before work — approval and payment'],['completion','Completion — costs and reconciliation']]);

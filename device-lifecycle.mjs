@@ -2,7 +2,7 @@ import {validateAssessmentPack} from './assessment-pack-model.js';
 import {createProjectDetails} from './project-details-model.js';
 import {installModelExtensions,fail} from './device-model.mjs';
 import {awaitingInvoicePayment,outstandingInvoiceMessage} from './finance-status-model.js';
-import {createLifecycle,applyLifecycle,lifecycleGate,lifecycleEffectiveStage,canCancelEnquiryWithoutFinance,assertCostTeamChange} from './lifecycle-model.js';
+import {createLifecycle,applyLifecycle,lifecycleGate,lifecycleEffectiveStage,canCancelEnquiryWithoutFinance,assertCostTeamChange,recoverHistoricalQuoteScopes,quoteScopeMissing} from './lifecycle-model.js';
 export {createLifecycle,lifecycleGate};
 const eligible=p=>p&&p.active!==false&&p.roles.includes('Technician')&&p.roles.every(r=>['Administrator','Technician','Client','Occupational therapist','Carer','Referrer','Allied-health contact','Funder','General contact'].includes(r));
 function hasFinanceEvidence(data,id){
@@ -13,7 +13,25 @@ function assignedTechnicians(data,project){
  const ids=new Set(project.coordination?.technicianIds??[]);
  return data.people.filter(person=>ids.has(person.id)).map(({id,name})=>({id,name})).sort((a,b)=>a.id.localeCompare(b.id));
 }
-export function lifecycleProjection(d,p){const state=d.lifecycles?.[p.id]??null;const gate=lifecycleGate(state,{programme:d.projectAdminDetails?.[p.id]?.programme??''}),flags=d.operations?.[p.id]??{};if(flags.onHold||flags.clientStopped){gate.allowed=false;gate.reasons.push('This project is on hold.');}return {projectId:p.id,assignedTechnicians:assignedTechnicians(d,p),quotePolicyRequired:true,programme:d.projectAdminDetails?.[p.id]?.programme??'',effectiveStage:lifecycleEffectiveStage(state,{programme:d.projectAdminDetails?.[p.id]?.programme??''}),version:p.version,canCancelEnquiryWithoutFinance:canCancelEnquiryWithoutFinance(state,{...flags,hasInvoice:hasFinanceEvidence(d,p.id),invoiceRequired:p.invoiceRequired}),managed:!!state,legacy:!state,state:structuredClone(state),workGate:gate,labourRateCents:p.labourRateCents??5000};}
+function deviceQuoteScopes(data,project,state){
+ if(!state?.quotes.some(quoteScopeMissing))return {};
+ // Device transactions prepend audit entries; their saved order also
+ // distinguishes consecutive actions in the same clock millisecond.
+ const audit=data.audit.filter(row=>row.projectId===project.id).map((row,index)=>({...row,auditOrder:-index}));
+ const created=audit.filter(row=>row.action==='Project created');
+ const original=[];
+ if(created.length===1){
+  for(const entry of Object.values(data.replays??{})){
+   const receipt=entry.result;
+   if(receipt?.id===project.id&&receipt.version===1&&typeof receipt.summary==='string'&&
+     receipt.audit?.some(row=>row.id===created[0].id&&row.action==='Project created'&&row.projectId===project.id)){
+    original.push(receipt.summary);
+   }
+  }
+ }
+ return recoverHistoricalQuoteScopes(state,audit,original);
+}
+export function lifecycleProjection(d,p){const state=d.lifecycles?.[p.id]??null;const gate=lifecycleGate(state,{programme:d.projectAdminDetails?.[p.id]?.programme??''}),flags=d.operations?.[p.id]??{};if(flags.onHold||flags.clientStopped){gate.allowed=false;gate.reasons.push('This project is on hold.');}const scopes=deviceQuoteScopes(d,p,state);return {projectId:p.id,assignedTechnicians:assignedTechnicians(d,p),quotePolicyRequired:true,...(Object.keys(scopes).length?{historicalQuoteScopes:scopes}:{}),programme:d.projectAdminDetails?.[p.id]?.programme??'',effectiveStage:lifecycleEffectiveStage(state,{programme:d.projectAdminDetails?.[p.id]?.programme??''}),version:p.version,canCancelEnquiryWithoutFinance:canCancelEnquiryWithoutFinance(state,{...flags,hasInvoice:hasFinanceEvidence(d,p.id),invoiceRequired:p.invoiceRequired}),managed:!!state,legacy:!state,state:structuredClone(state),workGate:gate,labourRateCents:p.labourRateCents??5000};}
 installModelExtensions(ctx=>{const {d,parts,method,find,version,bump,ops,actorContext,event}=ctx;let {input}=ctx;const [kind,id,sub]=parts;if(kind!=='projects'||!id)return;const p=find('projects',id),state=d.lifecycles?.[id]??null;
  if(ctx.phase==='guard'&&sub==='coordination'&&method==='PUT')assertCostTeamChange(state,input.technicianIds??(input.technicianId?[input.technicianId]:[]));
  if(ctx.phase==='guard'&&method==='PATCH'&&parts.length===2&&input.status==='closed'&&p.status!=='closed'&&awaitingInvoicePayment(d.financeStatuses?.[id]))fail(outstandingInvoiceMessage);
@@ -53,7 +71,7 @@ installModelExtensions(ctx=>{const {d,parts,method,find,version,bump,ops,actorCo
  if(input.action==='peerReview'&&!eligible(d.people.find(x=>x.id===input.data?.reviewerId)))fail('Select an eligible existing technician for peer review.');if(input.action==='reopen'&&p.coordination.technicianIds.some(id=>!eligible(d.people.find(x=>x.id===id))))fail('Reassign or clear the inactive technician before reopening.');const flags=ops(id),actor=actorContext?{id:actorContext.id,displayName:actorContext.displayName,role:actorContext.role}:{id:null,displayName:'Synthetic demonstration operator',role:'administrator'},at=new Date().toISOString();
  const costReturnFile=input.action==='costReturn'&&input.data?.sourceFileId?d.attachments?.[id]?.find(file=>!file.removed&&file.id===input.data.sourceFileId):undefined;
  if(['close','financeFinalise'].includes(input.action)&&awaitingInvoicePayment(d.financeStatuses?.[id]))fail(outstandingInvoiceMessage);
- const next=applyLifecycle(state,input.action,input.data,{actor,projectDescription:p.summary?.trim()||p.title,costReturnFile,assignedTechnicians:assignedTechnicians(d,p),at,enforceQuotePolicy:true,labourRateCents:p.labourRateCents??5000,programme:d.projectAdminDetails?.[id]?.programme??'',projectStatus:p.status,actualMinutes:flags.actualMinutes,assessmentComplete:flags.assessmentComplete,workApproved:flags.workApproved,closeEnquiryWithoutFinance:input.action==='cancel'&&canCancelEnquiryWithoutFinance(state,{...flags,hasInvoice:hasFinanceEvidence(d,p.id),invoiceRequired:p.invoiceRequired}),onHold:flags.onHold,clientStopped:flags.clientStopped});
+ const next=applyLifecycle(state,input.action,input.data,{actor,...(input.action==='issueQuote'?{historicalQuoteScopes:deviceQuoteScopes(d,p,state)}:{}),projectDescription:p.summary?.trim()||p.title,costReturnFile,assignedTechnicians:assignedTechnicians(d,p),at,enforceQuotePolicy:true,labourRateCents:p.labourRateCents??5000,programme:d.projectAdminDetails?.[id]?.programme??'',projectStatus:p.status,actualMinutes:flags.actualMinutes,assessmentComplete:flags.assessmentComplete,workApproved:flags.workApproved,closeEnquiryWithoutFinance:input.action==='cancel'&&canCancelEnquiryWithoutFinance(state,{...flags,hasInvoice:hasFinanceEvidence(d,p.id),invoiceRequired:p.invoiceRequired}),onHold:flags.onHold,clientStopped:flags.clientStopped});
  if(alreadyPrepared){
   if(d.projectAdminDetails?.[id]?.assessmentInstructions!==input.data.instructions){
    d.projectAdminDetails??={};(d.projectAdminDetails[id]??=createProjectDetails()).assessmentInstructions=input.data.instructions;

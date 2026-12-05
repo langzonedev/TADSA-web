@@ -1,5 +1,5 @@
 {
-  "sourceRevision": "dc066c6648a69fcd02a686903e69b05297e81cbc",
+  "sourceRevision": "fdb8de7926260e05df25a2dcfcab6840026925db",
   "note": "Content hashes are authoritative; source working tree may contain the current uncommitted integration.",
   "files": {
     "spreadsheet-file.js": {
@@ -239,7 +239,7 @@
     },
     "lifecycle-model.js": {
       "source": "public/lifecycle-model.js",
-      "sha256": "1bc4c3df710a55ed666f0cc747eb67e84201e6e1a8a113ed38f354a579137ee1",
+      "sha256": "2ea269b9308105ec6d473a83947c737b0c2502f7e06e8751b066cce7291a230b",
       "transform": null
     },
     "lifecycle-validation.js": {
@@ -249,7 +249,7 @@
     },
     "project-lifecycle.js": {
       "source": "public/project-lifecycle.js",
-      "sha256": "6e0d08e761b56a91ccb48b8747c640f311140c2c5ff083a06079fae10042dedd",
+      "sha256": "38bc0ad656e07561420d66729a158ed3be1f957b87b6ad0a2ef2a27ceb1f35eb",
       "transform": null
     },
     "technician-returns.js": {
@@ -259,7 +259,7 @@
     },
     "finance-pack.js": {
       "source": "public/finance-pack.js",
-      "sha256": "feef1957c9455a7e871d3f6257943543faba0a8d57f8655f7289dda61820ac16",
+      "sha256": "a48d8b54e08c26ac3c67bd4a02a41e3eed689a85a762abc1ec7de95394739451",
       "transform": null
     },
     "technician-credentials.js": {
@@ -385,5 +385,5 @@
       "transform": "Replace boot entry with device adapter and PWA metadata; truthful device storage disclosure"
     }
   },
-  "shellHash": "dc9a773691370e2a835c95e2a9af38eceffd8dea9e2fd7283bac3b098cc62c83"
+  "shellHash": "0eb79e7a7c087518c226c73262247e43349353084b5b59fdb520abc505475bb9"
 }
