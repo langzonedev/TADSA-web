@@ -377,7 +377,6 @@ html[data-theme=dark] .availability-workspace .availability-table button.availab
  .project-record-section>h2{margin-bottom:10px}
  .project-workspace .file-row,.project-workspace .relationship-line{padding-block:8px}
  .project-workspace .project-record-section .form-grid{gap:12px}
- .project-workspace .project-task-navigation{margin-bottom:12px;padding-bottom:8px}
  .case-notes-panel .case-note-entry{margin:8px 0}
  .case-notes-panel .case-note-entry h3{margin:0 0 4px;font-size:14px;color:var(--muted)}
  .case-note{padding:8px 10px}
@@ -418,10 +417,6 @@ html[data-theme=dark] .availability-workspace .availability-table button.availab
 @media(max-width:500px){.contact-detail-layout .profile-details .detail-list{grid-template-columns:minmax(0,1fr);gap:4px}.contact-edit-actions{align-items:stretch;flex-direction:column}.contact-roles .contact-role{font-size:16px}}
 .project-history-request{padding:14px 16px;background:var(--surface-soft,#f2f5fa);border-left:4px solid var(--primary,#343c7c);border-radius:6px;margin:12px 0}.project-history-request h3{margin:0 0 8px}.project-history-description{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;line-height:1.6}.project-history-table-scroll{overflow-x:auto}.project-history-work-table{width:100%;table-layout:fixed;border-collapse:collapse;font-size:14px}.project-history-work-table th,.project-history-work-table td{text-align:left;width:25%;padding:8px;border-bottom:1px solid var(--line,#d9deea);vertical-align:top;white-space:normal;overflow-wrap:anywhere;line-height:1.5}.project-history-work-table th{background:var(--surface-soft,#f2f5fa)}.project-history-metadata{margin-top:16px}
 
-/* Keep task navigation apart from form content, with one clear save action. */
-.project-task-navigation{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;margin:0 0 16px;padding:0 0 12px;border-bottom:1px solid var(--line)}
-.project-task-navigation>button{width:auto;margin:0}
-.project-task-navigation .workflow-return-action{margin-left:auto}
 .workflow-follow-up-action{display:inline-flex;width:auto;margin:8px 0 16px}
 .project-task-form .workflow-panel>p{line-height:1.55}
 .project-task-grid:has(.project-task-context:empty){grid-template-columns:minmax(0,1fr)}
@@ -474,7 +469,6 @@ html[data-theme=dark] .availability-workspace .availability-table button.availab
 @media(max-width:800px){
  .project-workspace .record-header>.record-meta{grid-template-columns:repeat(2,minmax(0,1fr));max-width:none;width:100%}
  .project-workspace .record-header>.record-meta>.project-header-fact:last-child{grid-column:auto}
- .project-task-navigation .workflow-return-action{margin-left:0}
  .document-availability{grid-template-columns:minmax(0,1fr)}
  .project-document-library{padding:14px}
 }
@@ -518,15 +512,81 @@ main > [hidden], [data-section-loading=true] > :not(.project-section-loading) { 
   html[data-theme=dark] .project-workspace .project-header-fact > button.summary-heading-link:not(:hover) {
     background: transparent;
   }
-  .project-workspace > .project-subnav:not([hidden]) {
-    border-bottom: 1px solid var(--line);
-    padding-block: .625rem;
-  }
-  .project-workspace .project-task-navigation {
-    gap: .4rem 1rem;
+  .project-section-bar {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr) max-content;
     align-items: center;
-    margin: 0 0 var(--project-panel-gap);
-    padding-block: 0 .625rem;
+    gap: .25rem 1.25rem;
+    padding-block: .5rem;
+    border-bottom: 1px solid var(--line);
+  }
+  .project-section-bar > h2 {
+    margin: 0;
+    font-size: 1.25rem;
+    line-height: 1.3;
+    min-block-size: 44px;
+    display: flex;
+    align-items: center;
+  }
+  .project-section-choices {
+    grid-column: 2;
+    min-inline-size: 0;
+    container: subsection / inline-size;
+  }
+  .project-section-choices .project-subnav { gap: .35rem; padding: 0; flex-wrap: nowrap; }
+  .project-section-choices .project-subnav button { white-space: nowrap; min-height: 44px; padding: .4rem .7rem; }
+  .project-section-choices select {
+    display: none;
+    margin: 0;
+    width: 100%;
+    max-width: 22rem;
+    min-width: 0;
+    height: 44px;
+    padding-block: .3rem;
+    font: inherit;
+  }
+  @container subsection (max-width: 31rem) {
+    .project-section-choices .project-subnav { display: none; }
+    .project-section-choices select { display: block; }
+  }
+  .project-section-choices.extended .project-subnav { display: none; }
+  .project-section-choices.extended select { display: block; }
+  .project-section-shortcuts {
+    grid-column: 3;
+    display: flex;
+    align-items: center;
+    column-gap: .9rem;
+  }
+  .project-section-shortcuts > button {
+    min-height: 44px;
+    margin: 0;
+    padding: .25rem;
+    font-size: .9rem;
+    white-space: nowrap;
+  }
+  .project-section-bar [hidden] { display: none; }
+  .project-workspace > #project-focused-pane {
+    display: flow-root;
+    margin-block-start: var(--project-panel-gap);
+  }
+  .project-workspace .project-task-grid,
+  .project-workspace .project-embedded-pane > div > :first-child { margin-block-start: 0; }
+  .project-step-tools {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .35rem .65rem;
+    margin-block: .45rem .7rem;
+  }
+  .project-step-tools > button { margin: 0; }
+  @media (max-width: 56rem) {
+    .project-section-bar {
+      grid-template-columns: max-content minmax(0, 1fr);
+      column-gap: .75rem;
+      padding-bottom: .15rem;
+    }
+    .project-section-shortcuts { grid-column: 1 / -1; }
+    .project-section-shortcuts > button { font-size: .875rem; }
   }
   .project-workspace [role=tabpanel] { min-inline-size: 0; }
   .project-workspace .project-embedded-pane > div > .workflow-panel {
@@ -598,6 +658,10 @@ main > [hidden], [data-section-loading=true] > :not(.project-section-loading) { 
   .project-history-note { padding-block: .75rem; border-block-start: 1px solid var(--line); overflow-wrap: anywhere; }
   .project-history-note .case-note { max-inline-size: 80ch; overflow-wrap: anywhere; }
 }
+@media print {
+  .project-section-bar, .project-step-tools { display: none !important; }
+  .project-workspace { min-block-size: 0 !important; }
+}
 @media screen and (min-width: 72rem) {
   .project-workspace .audit { grid-template-columns: minmax(0,34ch) minmax(0,44ch); align-items: baseline; }
   .project-workspace [data-project-section="Contacts"] > div:has(> .panel:nth-child(2):last-child) {
@@ -606,13 +670,4 @@ main > [hidden], [data-section-loading=true] > :not(.project-section-loading) { 
     align-items: start;
     gap: var(--project-panel-gap);
   }
-}
-@media screen and (max-width: 36rem) {
-  .project-workspace .project-task-navigation { column-gap: .35rem; }
-  .project-workspace .project-task-navigation > button {
-    min-height: 44px;
-    padding-inline: .45rem;
-    font-size: .875rem;
-  }
-  #content .project-workspace .project-task-navigation > button.app-action { padding-inline: .45rem; }
 }

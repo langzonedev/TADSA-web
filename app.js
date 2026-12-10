@@ -368,9 +368,9 @@ function auditPanel(p,operationsPromise,managed=false) {
   const names=new Map([[p.id,p.reference+' · '+p.title],[p.clientId,p.clientName],...p.relationships.map(r=>[r.id,r.name])]);
   const ids=auditReferenceIds(p.audit).filter(id=>!names.has(id));
   const resolve=(id,key)=>names.get(id)??(/^(person|client|organisation|org|project)-/.test(id)?({person:'Person',client:'Client',organisation:'Organisation',org:'Organisation',project:'Project'}[id.split('-')[0]]+' no longer available'):/^[a-f0-9-]{36}$/i.test(id)?(key==='invoiceId'?'Recorded invoice': 'Recorded item')+' (reference unavailable)':id);
-  const box = panel('Audit trail');
+  const box = panel();
   const render=()=>{
-    box.replaceChildren(el('h2','Audit trail'),el('p','Saved changes, newest first. History retains the values and recorded operator at the time of each change. Signed-in local accounts record their account identity; unconfigured development activity is not verified staff identity. Current decisions are shown in Workflow.','muted'));
+    box.replaceChildren(el('h2','Saved changes'),el('p','Changes appear newest first, with the values and operator recorded at the time. Signed-in local accounts record their account identity. Development activity without a configured account has no verified staff identity. Current decisions are shown in Workflow.','muted'));
     if (!p.audit.length) box.append(empty('No changes recorded yet','Updates to this project will appear here after saving.'));
     for (const a of p.audit) { const row=el('div',undefined,'audit'); row.append(el('strong',auditAction(a.action)),el('small',`${a.actorDisplayName||a.actor} · ${new Date(a.at).toLocaleString('en-AU',{timeZone:'Australia/Adelaide'})}`));for(const change of auditChanges(a.changes,resolve,{managed}))row.append(el('p',`${change.label}: ${change.value}`));box.append(row); }
   };
@@ -389,27 +389,40 @@ async function project(view, id) {
     api('project-admin-options'),api(`projects/${id}/work-plan`),api(`projects/${id}/lifecycle`),api(`projects/${id}/finance-status`)
   ]);
   let p=projectRecord;
-  const destinations=['Overview','Project status','Files','Costs & invoices','Cost returns','Finance status','Workflow history'];
+  const destinations=['Overview','Project status','Files','Documents & packs','Costs & invoices','Cost returns','Finance status','Workflow history'];
   if(!destinations.includes(tab)&&!['Task','Edit details','Audit trail','Case-note history','Hold or resume work','Record hours','Prepare invoices','Print documents','Contacts','Team','Funding','Feedback'].includes(tab)&&!tab.startsWith('Action:'))tab='Overview';
   view.classList.add('project-workspace');view.dataset.recordContext=p.reference+' · '+p.title;
   view.append(link('← All projects','projects','breadcrumb'));
   const meta=el('div',undefined,'record-meta'),header=recordHeader(view,p.reference,p.title,meta),headerActions=el('div',undefined,'project-more-wrap');header.firstElementChild.classList.add('project-identity');header.append(headerActions);
   const tabs=el('div',undefined,'record-tabs project-nav');tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label','Project detail');view.insertBefore(tabs,header);
-  const subnav=el('div',undefined,'project-subnav');subnav.setAttribute('role','tablist');subnav.setAttribute('aria-label','Project section');view.append(subnav);
+  const sectionBar=el('div',undefined,'project-section-bar');
+  const sectionHeading=el('h2');sectionHeading.id='project-section-title';
+  const sectionChoices=el('div',undefined,'project-section-choices');
+  const subnav=el('div',undefined,'project-subnav');
+  subnav.setAttribute('role','tablist');subnav.setAttribute('aria-label','Project section');
+  const subsectionPicker=el('select');subsectionPicker.id='project-subsection-picker';
+  subsectionPicker.setAttribute('aria-controls','project-focused-pane');
+  subsectionPicker.addEventListener('change',()=>navigate(subsectionPicker.value,subsectionPicker.id));
+  sectionChoices.append(subnav,subsectionPicker);
+  const returnLinks=el('nav',undefined,'project-section-shortcuts');
+  returnLinks.setAttribute('aria-label','Project shortcuts');
+  const workflowLink=button('Current workflow',()=>navigate('Task'),'text-button');
+  const overviewLink=button('Project overview',()=>navigate('Overview'),'text-button');
+  returnLinks.append(workflowLink,overviewLink);
+  sectionBar.append(sectionHeading,sectionChoices,returnLinks);view.append(sectionBar);
   const overview=el('section',undefined,'project-overview'),task=el('section',undefined,'project-task'),filesPane=el('section'),costsPane=el('section'),memberPane=el('section'),financePane=el('section',undefined,'project-finance-editor'),recordPane=el('section'),editPane=el('section');
   const content=el('div'),auditPane=el('section'),caseNotesPane=el('section');editPane.append(content);
-  auditPane.append(returnNavigation('Audit trail'),el('p','Loading history…'));
-  caseNotesPane.append(returnNavigation('Case notes'));
+  auditPane.append(el('p','Loading history…'));
   const taskForm=el('div',undefined,'project-task-form'),taskContext=el('aside',undefined,'project-task-context'),taskGrid=el('div',undefined,'project-task-grid');taskGrid.append(taskContext,taskForm);
-  const taskNavigation=el('nav',undefined,'project-task-navigation actions');taskNavigation.setAttribute('aria-label','Workflow navigation');
+  const taskTools=el('div',undefined,'project-step-tools');
   async function openFileUpload(){
     await navigate('Files');
     if(tab!=='Files'||!view.isConnected)return;
     const section=filesPane.querySelector('.project-files');
     section?.querySelector('input[type=file]')?.focus();
   }
-  taskNavigation.append(button('← Project overview',()=>navigate('Overview'),'secondary'),button('Add supporting files',openFileUpload,'secondary'));
-  task.append(taskNavigation,taskGrid);
+  taskTools.append(button('Add supporting files',openFileUpload,'secondary'));
+  task.append(taskGrid);
   view.append(overview,task,filesPane,costsPane,memberPane,financePane,recordPane,editPane,auditPane,caseNotesPane);
   const actionSource=el('div'),fundingReference=el('div');
   const careContext={project:p,ops:projectOperations,plan:workPlan,location:projectLocation,lifecycle:currentLifecycle};
@@ -418,20 +431,26 @@ async function project(view, id) {
     renderLifecycle(taskForm,p,{current:currentLifecycle,paymentPending,openFinance:()=>navigate('Finance status'),openReturns:()=>navigate('Cost returns'),openContacts:()=>navigate('Contacts'),openProjectFiles:async()=>{await navigate('Files');const section=filesPane.querySelector('.project-files');section?.querySelector('h2')?.focus();},operations:projectOperations,adminDetails,workPlan,recordTarget:recordPane,actionsTarget:actionSource,contextTarget:taskContext,onSaved:action=>projectTabs.set(id,['cancel','reopen','close'].includes(action)?'Project status':'Task'),openHold:()=>navigate('Hold or resume work'),openAction:name=>{const entry=[...actionPanes].find(([,value])=>value.title.toLowerCase().includes(name.toLowerCase()));if(entry)navigate(entry[0]);},openFollowUp:async()=>{await navigate('Edit details');if(tab==='Edit details'&&view.isConnected)editPane.querySelector('input[type=date]')?.focus();},openFiles:openFileUpload}),
     renderProjectDetails(editPane,id,{details:adminDetails})
   ]);
-  const earlierStep=taskForm.querySelector('.workflow-return-action');if(earlierStep)taskNavigation.append(earlierStep);
+  const earlierStep=taskForm.querySelector('.workflow-return-action');if(earlierStep)taskTools.append(earlierStep);
+  taskForm.querySelector('.lifecycle-panel > h2').after(taskTools);
   auditPane.lastElementChild.replaceWith(auditPanel(p,operationsPromise,lifecycle.managed));
   function flatten(section){for(const d of [...section.querySelectorAll('details')].reverse()){if(d.closest('.file-row,.website-referral-readback'))continue;const summary=d.querySelector(':scope > summary'),replacement=el('section',undefined,'project-record-section');if(summary){replacement.append(el('h2',summary.textContent));summary.remove();}replacement.append(...d.childNodes);d.replaceWith(replacement);}}
   flatten(recordPane);flatten(editPane);
-  const documentLibrary=el('div',undefined,'project-document-library');filesPane.prepend(documentLibrary);let documentLibraryLoading;
-  async function loadFiles(){if(!documentLibraryLoading)documentLibraryLoading=(async()=>{const library=el('div');renderFinancePack(library,p,lifecycle,{expanded:true,library:true,adminDetails,openAssessment:()=>navigate('Task')});await renderAssessmentTemplateDownloads(library,{onlyWhenAvailable:true});documentLibrary.replaceChildren(...library.childNodes);})().catch(error=>{documentLibraryLoading=null;throw error;});return documentLibraryLoading;}
+  const documentPane=el('section'),documentLibrary=el('div',undefined,'project-document-library');
+  documentPane.append(documentLibrary);view.append(documentPane);
+  async function loadDocumentLibrary(){
+    const library=el('div');
+    renderFinancePack(library,p,lifecycle,{expanded:true,library:true,adminDetails,openAssessment:()=>navigate('Task')});
+    await renderAssessmentTemplateDownloads(library,{onlyWhenAvailable:true});
+    documentLibrary.replaceChildren(...library.childNodes);
+  }
   if(!recordPane.children.length){const empty=panel('Workflow history');empty.append(el('p','No workflow decisions have been recorded for this project yet. Operator notes are in Case notes; technical changes are in Audit trail.'));recordPane.append(empty);}
-  recordPane.prepend(returnNavigation('Workflow history'));
-  filesPane.prepend(returnNavigation('Files'));costsPane.prepend(returnNavigation('Costs'));editPane.prepend(returnNavigation('Details'));
-  costsPane.append(el('h2','Costs & invoices'));
+  const costSummary=panel('Costs & invoices'),costActions=el('div',undefined,'actions');
+  costsPane.append(costSummary);
   const costReturns=lifecycle.state?.costReturns??[];
   const costStage=lifecycle.effectiveStage??lifecycle.state?.stage;
   const memberMode=usesMemberReturns(lifecycle);
-  if(memberMode)costsPane.append(button('Manage technician returns',()=>navigate('Cost returns'),'primary'));
+  if(memberMode)costActions.append(button('Manage technician returns',()=>navigate('Cost returns'),'primary'));
   if(!memberMode&&(costReturns.length||['customer_signoff','finance_handoff','finance_finalisation'].includes(costStage))){
     const returnsPanel=panel('Technician cost return and summary');
     if(['customer_signoff','finance_handoff','finance_finalisation'].includes(costStage)){
@@ -448,7 +467,10 @@ async function project(view, id) {
     costsPane.append(returnsPanel);
   }
   const financeRelevant=!lifecycle.managed||['finance_clearance','work','customer_signoff','finance_finalisation','ready_to_close','closed'].includes(lifecycle.effectiveStage??lifecycle.state?.stage);
-  if(financeRelevant)costsPane.append(link('Prepare or review invoices','operations/'+id+'/invoices','button secondary'));else costsPane.append(el('p','Assessment is free. Invoice preparation becomes available after the client accepts the quote.','field-help'));
+  if(financeRelevant)costActions.append(link('Prepare or review invoices','operations/'+id+'/invoices','button secondary'));else costSummary.append(el('p','Assessment is free. Invoice preparation becomes available after the client accepts the quote.','field-help'));
+  if(costActions.childElementCount)costSummary.append(costActions);
+  const costBreakdown=el('div'),invoiceReferencesPane=el('div');
+  costsPane.append(costBreakdown,invoiceReferencesPane);
   let careLoading,invoiceReferencesLoading;
   function loadCare(){
     if(!careLoading)careLoading=(async()=>{
@@ -456,14 +478,14 @@ async function project(view, id) {
       await renderProjectCare(care,id,care,careContext);
       for(const child of [...care.children]){
         const name=child.querySelector(':scope > summary')?.textContent;
-        if(child.classList.contains('project-files'))documentLibrary.before(child);
+        if(child.classList.contains('project-files'))filesPane.append(child);
         else if(name==='NDIS reference')fundingReference.append(child);
         else if(name==='Work location')editPane.append(child);
         else costDetails.append(child);
       }
       for(const action of costDetails.querySelectorAll('a[href^="#operations/"]'))action.remove();
-      costsPane.lastElementChild.before(costDetails);
       for(const pane of [costDetails,editPane,fundingReference])flatten(pane);
+      costBreakdown.replaceChildren(...costDetails.childNodes);
       const ndisSave=fundingReference.querySelector('button[type="submit"]');
       if(ndisSave){ndisSave.dataset.label='Save NDIS reference';if(ndisSave.textContent==='Save')ndisSave.textContent='Save NDIS reference';}
     })().catch(error=>{careLoading=null;throw error;});
@@ -473,7 +495,7 @@ async function project(view, id) {
     if(!invoiceReferencesLoading)invoiceReferencesLoading=(async()=>{
       const references=el('div');
       await renderInvoiceReferences(references,id,careContext);
-      costsPane.lastElementChild.before(references);
+      invoiceReferencesPane.replaceChildren(...references.childNodes);
     })().catch(error=>{invoiceReferencesLoading=null;throw error;});
     return invoiceReferencesLoading;
   }
@@ -548,7 +570,7 @@ async function project(view, id) {
   const financeReadback=panel('Finance status');
   financeReadback.append(details(statusFacts),el('p','Choose Invoice Before Build when preparing the quote in Workflow. Record client approval, the cost return and the Finance handoff there as well.','field-help'),button('Open project workflow',()=>navigate('Task'),'secondary'));
   if(memberMode)financeReadback.append(button('Manage technician returns',()=>navigate('Cost returns'),'secondary'));
-  financePane.append(returnNavigation('Finance status'),financeReadback);
+  financePane.append(financeReadback);
   let financeEditorLoading;
   function loadFinanceEditor(){
     if(!financeEditorLoading)financeEditorLoading=(async()=>{
@@ -572,12 +594,11 @@ async function project(view, id) {
     if(notesLink)notesLink.replaceWith(button('View all case notes',()=>navigate('Case-note history'),'text-button'));
   }
   showLatestNote(projectOperations);
-  const actionPanes=new Map();for(const [i,child] of [...actionSource.children].entries()){const title=child.querySelector(':scope > summary')?.textContent||child.querySelector('button[type=submit]')?.textContent||'Project action';const pane=el('section',undefined,'project-action-task');pane.append(button('← Project overview',()=>navigate('Overview'),'secondary'),el('h2',title),child);flatten(pane);actionPanes.set('Action:'+i,{title,pane});view.append(pane);if(pane.querySelector(':scope > .project-record-section > h2'))pane.querySelector(':scope > h2')?.remove();}
+  const actionPanes=new Map();for(const [i,child] of [...actionSource.children].entries()){const title=child.querySelector(':scope > summary')?.textContent||child.querySelector('button[type=submit]')?.textContent||'Project action';const pane=el('section',undefined,'project-action-task');pane.append(el('h2',title),child);flatten(pane);actionPanes.set('Action:'+i,{title,pane});view.append(pane);if(pane.querySelector(':scope > .project-record-section > h2'))pane.querySelector(':scope > h2')?.remove();}
   const embedded=new Map([['Contacts',{route:'contacts'}],['Hold or resume work',{route:'operations',focus:'holds'}],['Record hours',{route:'operations',focus:'hours'}],['Prepare invoices',{route:'operations',focus:'invoices'}],['Print documents',{route:'documents'}],['Feedback',{route:'feedback'}],['Team',{route:'coordination',focus:'team'}],['Funding',{route:'coordination',focus:'funding'}]].map(([name,config])=>{const pane=el('section',undefined,'project-embedded-pane');pane.hidden=true;pane.tabIndex=-1;view.append(pane);return [name,{...config,pane,loaded:false,loading:null}];}));
-  function returnNavigation(name){const navigation=el('nav',undefined,'project-task-navigation actions');navigation.setAttribute('aria-label',name+' navigation');navigation.append(button('← Return to current workflow',()=>navigate('Task'),'secondary'),button('Project overview',()=>navigate('Overview'),'text-button'));return navigation;}
-  async function loadEmbedded(name){const entry=embedded.get(name);if(!entry||entry.loaded)return;if(entry.loading)return entry.loading;if(!entry.pane.dataset.sectionLoading)entry.pane.replaceChildren(el('p','Opening '+name.toLowerCase()+'…','loading'));entry.loading=(async()=>{const body=el('div');try{if(entry.route==='coordination')await renderWorkflow(body,'coordination',id,{embedded:true,focus:entry.focus,onCancel:()=>{entry.loaded=false;navigate('Overview');}});else if(entry.route==='contacts')await renderProjectContacts(body,id,adminDetails.websiteReferral);else if(entry.route==='feedback')await renderProjectFeedback(body,id);else await renderOperations(body,entry.route,id,{embedded:true,focus:entry.focus,openWorkflow:()=>navigate('Task')});if(name==='Team')await renderProjectCoordinator(body,id);entry.pane.replaceChildren(returnNavigation(name),el('h2',name),body);body.querySelectorAll('form').forEach(form=>form.startTechnicianCalendars?.());if(name==='Funding')entry.pane.append(fundingReference);entry.loaded=true;}catch(error){entry.pane.replaceChildren(message(error.status?error.message:'This section could not load. Your project is still open.',true),button('Try again',()=>loadEmbedded(name),'secondary'));}finally{entry.loading=null;}})();return entry.loading;}
+  async function loadEmbedded(name){const entry=embedded.get(name);if(!entry||entry.loaded)return;if(entry.loading)return entry.loading;if(!entry.pane.dataset.sectionLoading)entry.pane.replaceChildren(el('p','Opening '+name.toLowerCase()+'…','loading'));entry.loading=(async()=>{const body=el('div');try{if(entry.route==='coordination')await renderWorkflow(body,'coordination',id,{embedded:true,focus:entry.focus,onCancel:()=>{entry.loaded=false;navigate('Overview');}});else if(entry.route==='contacts')await renderProjectContacts(body,id,adminDetails.websiteReferral);else if(entry.route==='feedback')await renderProjectFeedback(body,id);else await renderOperations(body,entry.route,id,{embedded:true,focus:entry.focus,openWorkflow:()=>navigate('Task')});if(name==='Team')await renderProjectCoordinator(body,id);entry.pane.replaceChildren(body);body.querySelectorAll('form').forEach(form=>form.startTechnicianCalendars?.());if(name==='Funding')entry.pane.append(fundingReference);entry.loaded=true;}catch(error){entry.pane.replaceChildren(message(error.status?error.message:'This section could not load. Your project is still open.',true),button('Try again',()=>loadEmbedded(name),'secondary'));}finally{entry.loading=null;}})();return entry.loading;}
   const statusPane=el('section'),statusCard=panel('Project status');
-  statusPane.append(returnNavigation('Project status'),statusCard);
+  statusPane.append(statusCard);
   view.append(statusPane);
   const statusActions=[...actionPanes].filter(([,entry])=>['Cancel this enquiry','Cancel this project','Reopen for review'].includes(entry.title));
   const availableHold=p.status!=='closed'&&!state?.cancellation&&!state?.closed;
@@ -605,7 +626,7 @@ async function project(view, id) {
     {label:'Contacts',items:[['Contacts','Contacts & referrer']]},
     {label:'Team',items:[['Team','Team']]},
     {label:'Funding',items:[['Funding','Funding']]},
-    {label:'Files',items:[['Files','Project files'],['Print documents','Print documents']]},
+    {label:'Files',items:[['Files','Project files'],['Documents & packs','Documents & packs'],['Print documents','Print documents']]},
     {label:'Costs',items:[['Costs & invoices','Cost summary'],...(memberMode?[['Cost returns','Cost returns']]:[]),['Finance status','Finance status'],...(financeRelevant?[['Prepare invoices','Invoices']]:[])]},
     {label:'Hours',items:[['Record hours','Hours']]},
     {label:'Workflow',items:[['Task','Current step'],['Workflow history','Workflow history'],...[...actionPanes].filter(([key])=>!statusActions.some(([statusKey])=>statusKey===key)).map(([key,value])=>[key,value.title])]},
@@ -614,16 +635,21 @@ async function project(view, id) {
     {label:'Audit trail',items:[['Audit trail','Audit trail']]}
   ];
   const more=button('Project sections',()=>{menu.hidden=!menu.hidden;more.setAttribute('aria-expanded',String(!menu.hidden));if(!menu.hidden)menu.querySelector('[aria-current=page],button')?.focus();},'secondary project-sections-toggle'),menu=el('div',undefined,'project-more-menu');menu.hidden=true;more.setAttribute('aria-expanded','false');more.setAttribute('aria-controls','project-more-menu');menu.id='project-more-menu';
-  for(const section of sections)menu.append(button(section.label,()=>navigate(section.items[0][0]),''));
+  more.id='project-section-menu-trigger';
+  for(const section of sections)menu.append(button(section.label,()=>navigate(section.items[0][0],more.id),''));
   headerActions.append(more,menu);headerActions.addEventListener('keydown',e=>{if(e.key==='Escape'){menu.hidden=true;more.setAttribute('aria-expanded','false');more.focus();}});
-  const panes=new Map([['Overview',overview],['Project status',statusPane],['Task',task],['Files',filesPane],['Costs & invoices',costsPane],['Cost returns',memberPane],['Finance status',financePane],['Workflow history',recordPane],['Edit details',editPane],['Audit trail',auditPane],['Case-note history',caseNotesPane],...[...embedded].map(([key,value])=>[key,value.pane]),...[...actionPanes].map(([key,value])=>[key,value.pane])]);
+  const panes=new Map([['Overview',overview],['Project status',statusPane],['Task',task],['Files',filesPane],['Documents & packs',documentPane],['Costs & invoices',costsPane],['Cost returns',memberPane],['Finance status',financePane],['Workflow history',recordPane],['Edit details',editPane],['Audit trail',auditPane],['Case-note history',caseNotesPane],...[...embedded].map(([key,value])=>[key,value.pane]),...[...actionPanes].map(([key,value])=>[key,value.pane])]);
   function tabButton(label,key,index,active,container,prefix){
-    const b=button(label,()=>navigate(key),'');b.id=prefix+index;b.dataset.destination=key;b.setAttribute('role','tab');b.setAttribute('aria-selected',String(active));b.tabIndex=active?0:-1;b.setAttribute('aria-controls','project-focused-pane');
-    b.addEventListener('keydown',async event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const buttons=[...container.querySelectorAll('[role=tab]')];const target=event.key==='Home'?buttons[0]:event.key==='End'?buttons.at(-1):buttons[(index+(event.key==='ArrowRight'?1:buttons.length-1))%buttons.length];const targetId=target.id;await navigate(target.dataset.destination);if(tab===target.dataset.destination&&view.isConnected)document.getElementById(targetId)?.focus();});return b;
+    const b=button(label,()=>navigate(key,b.id),'');b.id=prefix+index;b.dataset.destination=key;b.setAttribute('role','tab');b.setAttribute('aria-selected',String(active));b.tabIndex=active?0:-1;b.setAttribute('aria-controls','project-focused-pane');
+    b.addEventListener('keydown',event=>{if(!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const buttons=[...container.querySelectorAll('[role=tab]')];const target=event.key==='Home'?buttons[0]:event.key==='End'?buttons.at(-1):buttons[(index+(event.key==='ArrowRight'?1:buttons.length-1))%buttons.length];navigate(target.dataset.destination,target.id);});return b;
   }
   view.addEventListener('click',event=>{const anchor=event.target.closest('a[href]');if(anchor&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey&&event.button===0){const [route,target,focus]=anchor.hash.slice(1).split('/');if(target===id){const section=route==='coordination'?(focus==='funding'?'Funding':'Team'):route==='documents'?'Print documents':route==='operations'?({hours:'Record hours',holds:'Hold or resume work',invoices:'Prepare invoices'})[focus]??'Prepare invoices':null;if(section){event.preventDefault();navigate(section);}}}if(!headerActions.contains(event.target)){menu.hidden=true;more.setAttribute('aria-expanded','false');}});
   const sectionLoads=new Map();
-  const carePanes=new Map([['Files',filesPane],['Costs & invoices',costsPane],['Edit details',editPane],['Funding',embedded.get('Funding').pane]]);
+  const sectionLoaders=new Map([
+    ['Files',loadCare],['Documents & packs',loadDocumentLibrary],
+    ['Costs & invoices',()=>Promise.all([loadCare(),loadInvoiceReferences()])],
+    ['Edit details',loadCare],['Funding',loadCare]
+  ]);
   let memberLoading;
   function loadProjectSection(name){
     if(name==='Cost returns'){
@@ -631,8 +657,9 @@ async function project(view, id) {
       return memberLoading;
     }
     if(name==='Finance status')return loadFinanceEditor();
-    const carePane=carePanes.get(name);
-    if(!carePane)return loadEmbedded(name);
+    const load=sectionLoaders.get(name);
+    if(!load)return loadEmbedded(name);
+    const carePane=panes.get(name);
     if(sectionLoads.has(name))return sectionLoads.get(name);
     carePane.querySelector(':scope > .project-section-loading')?.remove();
     const progress=el('p','Opening '+name.toLowerCase()+'…','loading project-section-loading');
@@ -640,7 +667,7 @@ async function project(view, id) {
     carePane.prepend(progress);
     carePane.dataset.sectionLoading='true';
     carePane.setAttribute('aria-busy','true');
-    const pending=Promise.all([loadCare(),name==='Files'&&loadFiles(),name==='Costs & invoices'&&loadInvoiceReferences()])
+    const pending=load()
       .then(()=>loadEmbedded(name))
       .then(()=>{progress.remove();delete carePane.dataset.sectionLoading;})
       .catch(()=>{
@@ -651,7 +678,7 @@ async function project(view, id) {
     sectionLoads.set(name,pending);
     return pending;
   }
-  async function navigate(name){
+  async function navigate(name,controlId){
     // Saving a note advances the project version. Reload the chosen section
     // before presenting its editors or audit history with that new version.
     if(noteSaved&&name!=='Overview'){
@@ -660,12 +687,30 @@ async function project(view, id) {
       await render();
       const pane=main.querySelector('#project-focused-pane');
       if(location.hash.split('/')[1]===id&&pane?.dataset.projectSection===name){
-        pane.focus({preventScroll:true});
+        (document.getElementById(controlId)||pane).focus({preventScroll:true});
         return pane;
       }
       return;
     }
-    tab=name;menu.hidden=true;more.setAttribute('aria-expanded','false');draw();await loadProjectSection(name);if(tab!==name)return;const destination=panes.get(name);destination?.focus({preventScroll:true});(tabs.getClientRects().length?tabs:header).scrollIntoView({block:'nearest'});return destination;}
+    // A newly opened section can briefly contain just its loading message.
+    // Keep the visible navigation in place while the next pane fills in.
+    if(controlId && window.scrollY>0){
+      const top=view.getBoundingClientRect().top;
+      view.style.minBlockSize=`max(0px, calc(100dvh - ${top}px))`;
+    }else{
+      view.style.removeProperty('min-block-size');
+    }
+    tab=name;menu.hidden=true;more.setAttribute('aria-expanded','false');draw();
+    if(controlId)document.getElementById(controlId)?.focus({preventScroll:true});
+    await loadProjectSection(name);
+    if(tab!==name||!view.isConnected)return;
+    const destination=panes.get(name);
+    if(!controlId){
+      destination?.focus({preventScroll:true});
+      sectionBar.scrollIntoView({block:'nearest'});
+    }
+    return destination;
+  }
   function draw(){
     projectTabs.set(id,tab);header.querySelector('h1').textContent=p.title;header.querySelector('.eyebrow').replaceChildren(el('small','Project no.'),el('strong',p.reference,'project-number'));invoiceRequiredValue.textContent=p.invoiceRequired?'Yes':'No';meta.replaceChildren();
     const recordStatus=registerStatus({status:p.status,onHold:projectOperations.onHold||projectOperations.clientStopped,cancelled:Boolean(state?.cancellation||p.cancelled)});
@@ -692,8 +737,17 @@ async function project(view, id) {
     tabs.replaceChildren();sections.forEach((group,i)=>tabs.append(tabButton(group.label,group===section?tab:group.items[0][0],i,group===section,tabs,'project-tab-')));
     more.textContent='Sections · '+section.label+' ▾';more.setAttribute('aria-label','Project sections: '+section.label);
     [...menu.children].forEach((item,i)=>{if(sections[i]===section)item.setAttribute('aria-current','page');else item.removeAttribute('aria-current');});
-    subnav.replaceChildren();subnav.hidden=section.items.length<2;
-    section.items.forEach(([key,label],i)=>subnav.append(tabButton(label,key,i,key===tab,subnav,'project-subtab-')));
+    sectionHeading.textContent=section.label;
+    workflowLink.hidden=tab==='Task';
+    overviewLink.hidden=tab==='Overview';
+    sectionChoices.hidden=section.items.length<2;
+    sectionChoices.classList.toggle('extended',section.items.length>3||section.items.some(([,label])=>label.length>25));
+    subsectionPicker.setAttribute('aria-label',section.label+' subsection');
+    subnav.replaceChildren();subsectionPicker.replaceChildren();
+    section.items.forEach(([key,label],i)=>{
+      subnav.append(tabButton(label,key,i,key===tab,subnav,'project-subtab-'));
+      subsectionPicker.add(new Option(label,key,false,key===tab));
+    });
     for(const [key,pane]of panes){pane.dataset.projectSection=key;pane.hidden=key!==tab;pane.removeAttribute('id');pane.removeAttribute('aria-labelledby');pane.removeAttribute('role');pane.removeAttribute('aria-label');pane.tabIndex=-1;if(key===tab){pane.id='project-focused-pane';pane.setAttribute('role','tabpanel');pane.setAttribute('aria-labelledby',section.items.length>1?'project-subtab-'+section.items.findIndex(([k])=>k===tab):'project-tab-'+sections.indexOf(section));}}
     if(tab!=='Edit details')return;
     content.replaceChildren();

@@ -47,9 +47,9 @@ export async function renderProjectCoordinator(view,id){
 }
 export async function renderProjectFeedback(view,id){
  const data=await request(`projects/${id}/feedback`);const local=new Date();const today=[local.getFullYear(),String(local.getMonth()+1).padStart(2,'0'),String(local.getDate()).padStart(2,'0')].join('-');
- view.append(node('p','Record customer feedback separately from work sign-off and internal case notes. Feedback does not close a project or authorise rework.','field-help'));
  const entry=editor(view,'project-feedback/'+id,{version:data.version,recordedOn:today,comments:'',followUpRequired:'unknown',completed:false},'Add customer feedback',(form,d)=>{
   form.classList.add('project-feedback-form');
+  form.append(node('p','Record customer feedback separately from work sign-off and internal case notes. Feedback does not close a project or authorise rework.','field-help'));
   const facts=node('div',null,'project-form-pair');form.append(facts);
   field(facts,'Feedback date',d,'recordedOn','date').required=true;
   field(facts,'Does this feedback need follow-up?',d,'followUpRequired','text',[['unknown','Not yet decided'],['yes','Yes'],['no','No']]);

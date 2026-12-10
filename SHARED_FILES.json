@@ -1,5 +1,5 @@
 {
-  "sourceRevision": "9d91f5c890e99c26db33c489f4fa9c77241653a7",
+  "sourceRevision": "24f3a8801af1021facbb0c2296d02568ad77de8a",
   "note": "Content hashes are authoritative; source working tree may contain the current uncommitted integration.",
   "files": {
     "spreadsheet-file.js": {
@@ -224,7 +224,7 @@
     },
     "project-details.js": {
       "source": "public/project-details.js",
-      "sha256": "b33cd4ea613988ac079378cb47d7250221ab0e0d41de162924bcfa9033d0b906",
+      "sha256": "4c6558bc6ab8b730f943514bfef8936b2a277e2712369ffb10889fe88c60a0ad",
       "transform": null
     },
     "project-details-model.js": {
@@ -299,7 +299,7 @@
     },
     "app.js": {
       "source": "public/app.js",
-      "sha256": "47f862f09efad0c583ca8780018a8fdf2ff1893679ecdaf4b424325570ed163b",
+      "sha256": "e6ceb7f87c4fb433924f7b25adaa63a4491153d0c5ac450fce5528a439069a46",
       "transform": null
     },
     "settings.js": {
@@ -359,7 +359,7 @@
     },
     "styles.css": {
       "source": "public/styles.css",
-      "sha256": "66107dc33881d4eb36279df922ec17841c23ab681ba91f93bc34fc6dddd49c44",
+      "sha256": "ca18a82b44e4c5c7619895dca2d630dac788e68ba42ca11bf4340d96d0d14a1d",
       "transform": null
     },
     "boot.js": {
@@ -390,5 +390,5 @@
       "transform": "Replace boot entry with device adapter and PWA metadata; truthful device storage disclosure"
     }
   },
-  "shellHash": "2a0150bc591805c726719efc7142172152ed3b438cc52cc8e299b7e522724d32"
+  "shellHash": "8a62c5d492b462fb2960616292c6ec9e6eaa053a60992d20ac536a485610e367"
 }
