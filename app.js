@@ -206,7 +206,18 @@ async function register(view, kind) {
     const layout=el('div',undefined,isProject?'register-layout paged-register-layout project-register-layout':'register-layout paged-register-layout'),box=el('section',undefined,'register-panel'),inspector=el('aside',undefined,'inspector');box.setAttribute('aria-label',cap(kind)+' register');inspector.setAttribute('aria-label','Selected record');
     const tools=el('div',undefined,'register-tools'),label=el('label'),q=el('input');q.type='search';q.maxLength=100;q.value=state.query;q.placeholder=isProject?'Project number, title, client or summary':'Name, reference, address, phone or email';q.setAttribute('aria-label',isProject?'Search projects by project number, title or client':'Filter '+kind+' by name or reference');if(isProject)label.append(el('span','Search projects','field-label'));label.append(q);const sortLabel=el('label'),sort=el('select');sortLabel.append(el('span','Sort by'),sort);sort.setAttribute('aria-label','Sort '+kind);for(const[value,text]of isProject?[['reference','Project number (newest first)'],['name','Project title'],['review-date','Review date'],['client','Client name']]:[['name','Name A–Z'],['reverse','Name Z–A']]){const option=el('option',text);option.value=value;sort.append(option);}sort.value=state.sort;tools.append(label,sortLabel);
     const tableSlot=el('div',undefined,'table-wrap'),foot=el('div',undefined,'table-footer');box.append(tools,tableSlot,foot);layout.append(box,inspector);view.append(tabs);
-    if (!isProject) view.append(el('p','Counts cover all records matching the search. Current includes Needs review; role filters include all directory statuses.','field-help'));
+    let roleFilter;
+    if(kind==='people'){
+      const roleLabel=el('label',undefined,'people-role-filter');
+      roleFilter=el('select');
+      const roleTitle=el('span','Role (all statuses)');
+      roleTitle.id='people-role-label';roleFilter.setAttribute('aria-labelledby',roleTitle.id);
+      roleLabel.append(roleTitle,roleFilter);
+      tools.append(roleLabel,sortLabel);
+      foot.setAttribute('aria-live','polite');
+      roleFilter.addEventListener('change',()=>{state.filter=roleFilter.value||'all';reset();void load();});
+    }
+    if (!isProject) view.append(el('p',kind==='people'?'Current includes Needs review. Choosing a role searches all statuses.':'Current includes Needs review.','field-help'));
     view.append(layout);
     inspector.hidden=true;inspector.id=kind+'-quick-view';
     let generation=0,detailGeneration=0,controller,timer,currentItems=[],focusFilter=false,focusPage='';
@@ -248,7 +259,16 @@ async function register(view, kind) {
       const directory=isProject||['all','current','inactive','needs-review'].includes(state.filter),status=isProject?state.filter:directory?({all:'all',current:'active',inactive:'inactive','needs-review':'review'}[state.filter]):'all',role=directory?'':state.filter;
       const params=new URLSearchParams({kind,q:state.query,status,role,direction:state.sort==='reverse'||isProject&&state.sort==='reference'?'desc':'asc',limit:'50',...(isProject?{sort:state.sort}:{}),...(state.after?{after:state.after}:{})});
       try{const response=await fetch('/api/registers?'+params,{signal:AbortSignal.any([controller.signal,AbortSignal.timeout(12000)])}),data=await response.json();if(!response.ok)throw Object.assign(Error(data.error||'Register unavailable'),{status:response.status});if(!active(current))return;currentItems=data.items;count.textContent=data.total+' matching '+kind;
-        const filters=isProject?[['active','Active projects',data.statuses.active],['all','All projects',data.statuses.all],['open','Open',data.statuses.open],['review','Review',data.statuses.review],['closed','Closed',data.statuses.closed],['cancelled','Cancelled',data.statuses.cancelled],['feedback','Feedback',data.statuses.feedback],['invoice','Invoice',data.statuses.invoice]]:[['all','All '+kind,data.statuses.all],['current','Current',data.statuses.active],['inactive','Inactive',data.statuses.inactive],['needs-review','Needs review',data.statuses.review],...(kind==='people'?data.roles.map(r=>[r.role,r.role,r.total]):[])];
+        const filters=isProject?[['active','Active projects',data.statuses.active],['all','All projects',data.statuses.all],['open','Open',data.statuses.open],['review','Review',data.statuses.review],['closed','Closed',data.statuses.closed],['cancelled','Cancelled',data.statuses.cancelled],['feedback','Feedback',data.statuses.feedback],['invoice','Invoice',data.statuses.invoice]]:[['all','All '+kind,data.statuses.all],['current','Current',data.statuses.active],['inactive','Inactive',data.statuses.inactive],['needs-review','Needs review',data.statuses.review]];
+        if(roleFilter){
+          const allRoles=el('option','All roles');allRoles.value='';
+          const roles=[...data.roles];
+          if(role&&!roles.some(item=>item.role===role))roles.push({role,total:0});
+          roleFilter.replaceChildren(allRoles,...roles.map(item=>{
+            const option=el('option',item.role+' ('+item.total+')');option.value=item.role;return option;
+          }));
+          roleFilter.value=role;
+        }
         for(const[key,text,total]of filters){const tab=button('',()=>{state.filter=key;reset();focusFilter=true;void load();},'filter-tab');tab.setAttribute('aria-pressed',String(state.filter===key));tab.append(el('span',text),el('span',String(total),'filter-count'));tabs.append(tab);}if(focusFilter){tabs.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});focusFilter=false;}tabs.setAttribute('aria-description',isProject?'Counts cover all projects matching the search text.':'Counts cover all records matching the search text; role counts include all directory statuses.');
         const table=el('table',undefined,kind+'-table'),thead=el('thead'),header=el('tr');for(const text of isProject?['Project','Client','Status','Workflow status','Review date']:kind==='people'?['Person','Role','Projects']:['Organisation','Type','Category','Projects']){const th=el('th',text);th.scope='col';header.append(th);}thead.append(header);table.append(thead);const tbody=el('tbody');
         const today=isProject?adelaideToday():null;

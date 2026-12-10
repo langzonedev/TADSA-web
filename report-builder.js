@@ -21,15 +21,22 @@ export function renderReportBuilder(view){
  let query={dataset:'organisations',columns:[],filters:[],limit:50,offset:0},result=null,requestController,sequence=0,disposed=false;
  const lifetime=new AbortController();const dispose=()=>{disposed=true;sequence++;requestController?.abort();lifetime.abort();};window.addEventListener('hashchange',dispose,{once:true,signal:lifetime.signal});
  const heading=node('p','Choose what you need, add conditions, then run your report. Changes here never alter the records.','subtitle');
- const builder=node('form',null,'panel report-builder');const fields=node('div',null,'report-controls'),filterBox=node('div'),columnBox=node('fieldset',null,'report-columns'),output=node('section',null,'report-output');output.setAttribute('aria-live','polite');
+ const builder=node('form',null,'panel report-builder');const fields=node('div',null,'report-controls'),filterBox=node('div'),columnBox=node('div',null,'report-columns'),output=node('section',null,'report-output');output.setAttribute('aria-live','polite');
+ columnBox.setAttribute('role','group');columnBox.setAttribute('aria-labelledby','report-column-heading');
  const feedback=node('div'),run=node('button','Run report','primary');run.type='submit';const cancel=action('Cancel report',()=>{sequence++;requestController?.abort();run.disabled=false;cancel.hidden=true;output.removeAttribute('aria-busy');output.replaceChildren(notice('Report cancelled. Adjust the filters or run it again.'));});cancel.hidden=true;
  const savedBox=node('div',null,'report-saved'),savedState=node('p',null,'field-help');let selectedName='',modified=false;
+ const layout=node('details',null,'care-details report-layout'),layoutSummary=node('summary');
+ const layoutFields=node('div',null,'report-controls');
+ layout.append(layoutSummary,layoutFields,columnBox);
+ const saveOptions=node('details',null,'care-details report-save-options'),saveFields=node('div',null,'report-saved');
+ saveOptions.append(node('summary','Save report choices'),saveFields);
  const enquiries=action('Cancelled enquiries',()=>{
    query=cancelledEnquiriesQuery();selectedName='';modified=false;
    invalidate(false);drawSaved();draw();
    filterBox.querySelector('input[type=date]')?.focus();
  });
- view.append(heading,builder,output);builder.append(enquiries,savedBox,fields,filterBox,columnBox,feedback);const controls=node('div',null,'actions');controls.append(run,cancel);builder.append(controls);
+ view.append(heading,builder,output);const controls=node('div',null,'actions');controls.append(run,cancel);
+ builder.append(fields,savedBox,enquiries,filterBox,layout,controls,feedback,saveOptions);
  function datasets(){return Object.entries(REPORT_DATASETS);}
  function config(){return REPORT_DATASETS[query.dataset];}
  function fieldList(){return config().fields;}
@@ -39,11 +46,14 @@ export function renderReportBuilder(view){
 
  function operators(field){return REPORT_OPERATORS[field.type]??REPORT_OPERATORS.text;}
  function draw(){
+  const focused=document.activeElement;
+  const fieldName=builder.contains(focused)?focused.getAttribute('aria-label'):null;
   fields.replaceChildren();select(fields,'Report on',datasets().map(([key,c])=>[key,c.label]),query.dataset,value=>{query={dataset:value,columns:[...REPORT_DATASETS[value].defaultColumns],filters:clone(REPORT_DATASETS[value].defaultFilters??[]),limit:50,offset:0};invalidate();draw();});
   if(query.dataset==='mailing')fields.append(node('p','Choose a mailing cohort under Add condition. For letters, review the contact address before mail merge.','field-help'));
-  select(fields,'Sort by',fieldList().map(f=>[f.key,f.label]),query.sort?.field??fieldList()[0].key,value=>{query.sort={field:value,direction:query.sort?.direction??'asc'};invalidate();});
-  select(fields,'Order',[['asc','A to Z / lowest first'],['desc','Z to A / highest first']],query.sort?.direction??'asc',value=>{query.sort={field:query.sort?.field??fieldList()[0].key,direction:value};invalidate();});
-  select(fields,'Rows per page',[['25','25'],['50','50'],['100','100']],String(query.limit),value=>{query.limit=Number(value);invalidate();});
+  layoutFields.replaceChildren();
+  select(layoutFields,'Sort by',fieldList().map(f=>[f.key,f.label]),query.sort?.field??fieldList()[0].key,value=>{query.sort={field:value,direction:query.sort?.direction??'asc'};invalidate();});
+  select(layoutFields,'Order',[['asc','A to Z / lowest first'],['desc','Z to A / highest first']],query.sort?.direction??'asc',value=>{query.sort={field:query.sort?.field??fieldList()[0].key,direction:value};invalidate();});
+  select(layoutFields,'Rows per page',[['25','25'],['50','50'],['100','100']],String(query.limit),value=>{query.limit=Number(value);invalidate();});
   filterBox.replaceChildren(node('h2','Only include records where…'),node('p','All conditions must match. Leave conditions empty to include every record. Missing numbers do not count as zero.','field-help'));
   if(query.filters.some(f=>f.field==='cancelledOn'))filterBox.append(node('p','Use the cancellation date recorded in Adelaide. The start and end dates are included.','field-help'));
   query.filters.forEach((filter,index)=>{
@@ -55,15 +65,31 @@ export function renderReportBuilder(view){
     if(opts){select(row,'Value '+(index+1),[['','Choose…'],...opts.map(o=>typeof o==='string'?[o,o]:[o.value,o.label])],String(filter.value??''),value=>{filter.value=value;invalidate();});}
     else{const input=node('input');input.type=f.type==='number'?'number':f.type==='date'?'date':'text';if(f.type==='number')input.step='any';input.maxLength=200;input.value=filter.value??'';input.required=true;input.oninput=()=>{filter.value=f.type==='number'&&input.value!==''?Number(input.value):input.value;invalidate();};labelControl(row,'Value '+(index+1),input);}
    }
-   row.append(action('Remove condition '+(index+1),()=>{query.filters.splice(index,1);invalidate();draw();}));filterBox.append(row);
+   row.append(action('Remove condition '+(index+1),()=>{
+    query.filters.splice(index,1);invalidate();draw();
+    const next=filterBox.querySelector('[aria-label="Field '+Math.min(index+1,query.filters.length)+'"]');
+    (next??filterBox.lastElementChild).focus();
+   }));filterBox.append(row);
   });
-  const add=action('Add condition',()=>{const f=fieldList()[0];query.filters.push({field:f.key,operator:operators(f)[0].value,value:''});invalidate();draw();});add.disabled=query.filters.length>=8;filterBox.append(add);
-  columnBox.replaceChildren(node('legend','Columns to show'));for(const f of fieldList()){const label=node('label',null,'checkbox'),input=node('input');input.type='checkbox';input.checked=query.columns.includes(f.key);input.onchange=()=>{query.columns=input.checked?[...query.columns,f.key]:query.columns.filter(key=>key!==f.key);invalidate();};label.append(input,node('span',f.label));columnBox.append(label);}
+  const add=action('Add condition',()=>{const f=fieldList()[0];query.filters.push({field:f.key,operator:operators(f)[0].value,value:''});invalidate();draw();filterBox.querySelector('[aria-label="Field '+query.filters.length+'"]')?.focus();});add.disabled=query.filters.length>=8;filterBox.append(add);
+  function showColumnCount(){layoutSummary.textContent='Report layout · '+query.columns.length+(query.columns.length===1?' column':' columns');}
+  showColumnCount();
+  const options=node('div',null,'report-column-options'),columnHeading=node('h3','Columns to show');
+  columnHeading.id='report-column-heading';columnBox.replaceChildren(columnHeading,options);
+  for(const f of fieldList()){
+   const label=node('label',null,'checkbox'),input=node('input');input.type='checkbox';input.checked=query.columns.includes(f.key);
+   input.onchange=()=>{query.columns=input.checked?[...query.columns,f.key]:query.columns.filter(key=>key!==f.key);showColumnCount();invalidate();};
+   label.append(input,node('span',f.label));options.append(label);
+  }
+  if(fieldName&&!focused.isConnected)builder.querySelector('[aria-label="'+CSS.escape(fieldName)+'"]')?.focus({preventScroll:true});
  }
  function savedReports(){try{const values=JSON.parse(localStorage.getItem(storageKey)||'[]');return Array.isArray(values)?values.slice(0,20).filter(v=>{try{return typeof v.name==='string'&&v.name.length<=60&&Boolean(validateReportQuery(v.query));}catch{return false;}}):[];}catch{return [];}}
  function drawSaved(){
-  savedBox.replaceChildren();const name=node('input');name.maxLength=60;name.placeholder='e.g. Government contacts';name.value=selectedName;labelControl(savedBox,'Report name',name);
-  savedBox.append(action('Save these choices',()=>{
+  const previous=document.activeElement;
+  const activeLabel=savedBox.contains(previous)||saveFields.contains(previous)?previous.getAttribute('aria-label'):null;
+  const activeButton=saveFields.contains(previous)&&previous.tagName==='BUTTON'?previous.textContent:null;
+  savedBox.replaceChildren();saveFields.replaceChildren();const name=node('input');name.maxLength=60;name.placeholder='e.g. Government contacts';name.value=selectedName;labelControl(saveFields,'Report name',name);
+  saveFields.append(action('Save these choices',()=>{
    const reportName=name.value.trim();if(!reportName){name.focus();return;}
    try{validateReportQuery(query);const saved=savedReports().filter(s=>s.name!==reportName);saved.unshift({name:reportName,query:clone(query)});localStorage.setItem(storageKey,JSON.stringify(saved.slice(0,20)));selectedName=reportName;modified=false;feedback.replaceChildren(notice('Report choices saved on this device.'));drawSaved();}
    catch{feedback.replaceChildren(notice('Complete the conditions before saving. Device storage must also be available.',true));}
@@ -78,9 +104,14 @@ export function renderReportBuilder(view){
     if(!selectedName)return;const deletedName=selectedName;
     try{localStorage.setItem(storageKey,JSON.stringify(savedReports().filter(s=>s.name!==deletedName)));selectedName='';modified=false;drawSaved();feedback.replaceChildren(notice('Saved report “'+deletedName+'” deleted. The current report choices remain available.'));}
     catch{feedback.replaceChildren(notice('Could not delete these saved choices.',true));}
-   });remove.disabled=!choices.value;savedBox.append(remove);
+   });remove.disabled=!choices.value;saveFields.append(remove);
   }
-  savedState.textContent=selectedName?(modified?'Unsaved changes to “'+selectedName+'”. Save these choices to update it.':'Selected report: '+selectedName):'';savedBox.append(savedState);
+  savedState.textContent=selectedName?(modified?'Unsaved changes to “'+selectedName+'”. Save these choices to update it.':'Selected report: '+selectedName):'';savedBox.append(savedState);savedBox.hidden=!saved.length;
+  if(activeLabel)builder.querySelector('[aria-label="'+CSS.escape(activeLabel)+'"]')?.focus({preventScroll:true});
+  if(activeButton){
+    const button=[...saveFields.querySelectorAll('button')].find(item=>item.textContent===activeButton&&!item.disabled);
+    (button??saveOptions.querySelector('summary')).focus({preventScroll:true});
+  }
  }
 
  function format(value,field){if(value===null||value===undefined||value==='')return 'Not recorded';if(Array.isArray(value))return value.join(', ');if(field.type==='number')return new Intl.NumberFormat('en-AU',{maximumFractionDigits:2}).format(value);return String(value);}
@@ -135,7 +166,7 @@ export function renderReportBuilder(view){
   finally{clearTimeout(timeout);if(current===sequence&&!disposed){run.disabled=false;cancel.hidden=true;}}
  }
  async function load(){
-  if(!builder.reportValidity())return;if(!query.columns.length||query.columns.length>12){feedback.replaceChildren(notice('Choose between 1 and 12 columns.',true));return;}
+  if(!builder.reportValidity())return;if(!query.columns.length||query.columns.length>12){layout.open=true;feedback.replaceChildren(notice('Choose between 1 and 12 columns.',true));columnBox.querySelector('input')?.focus();return;}
   requestController?.abort();requestController=new AbortController();const controller=requestController,current=++sequence;const timeout=setTimeout(()=>controller.abort(),12000);run.disabled=true;cancel.hidden=false;feedback.replaceChildren();output.setAttribute('aria-busy','true');output.replaceChildren(node('p','Finding matching records…','loading'));
   try{const response=await fetch('/api/reports/query',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(query),signal:controller.signal});const data=await response.json();if(!response.ok)throw Error(data.error||'Report unavailable.');if(current!==sequence||disposed)return;result=data;show();}
   catch(error){if(current===sequence&&!disposed)output.replaceChildren(notice(error.name==='AbortError'?'The report took too long. Add a more specific condition and try again.':error.message,true));}

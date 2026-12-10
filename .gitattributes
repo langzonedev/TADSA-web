@@ -6,3 +6,4 @@
 *.json -text
 *.webmanifest -text
 *.svg -text
+assets/pdfjs/LICENSE -text

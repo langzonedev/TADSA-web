@@ -1,9 +1,9 @@
 import {node,action,notice} from './project-care.js';
 
-async function openMailWindow(href,useDraft,feedback,context){
+async function openMailWindow(href,useDraft,feedback,context,showCopyOptions){
  // Reserve the tab while the click is active, before checking the saved recipients.
  const handoff=window.open('about:blank','_blank');
- if(!handoff){feedback.textContent='Your browser blocked the email window. Copy the fields into a new email, or allow pop-ups for the CRM and try again.';return;}
+ if(!handoff){showCopyOptions();feedback.textContent='Your browser blocked the email window. Copy the fields into a new email, or allow pop-ups for the CRM and try again.';return;}
  handoff.opener=null;
  const tab=handoff.document;
  tab.documentElement.lang='en-AU';const title=context==='quote'?'Client quote email':'Assessment email';tab.title=title+' · TADSA';
@@ -29,9 +29,13 @@ async function openMailWindow(href,useDraft,feedback,context){
  }
 }
 
-export function showMail(parent,address,subject,body,nextStep,validate,isCurrent,context='assessment'){
+export function showMail(parent,address,subject,body,nextStep,validate,isCurrent,context='assessment',invoker){
  const message=node('div',null,'assessment-mail-draft');
  const feedback=node('p',null,'field-help');
+ const copyOptions=node('details',null,'mail-copy-options');
+ const copySummary=node('summary','Copy fields for webmail');
+ const copyActions=node('div',null,'actions');
+ copyOptions.append(copySummary,copyActions);
  feedback.setAttribute('role','status');
  const current=()=>isCurrent()&&message.isConnected;
  let checking=false;
@@ -45,11 +49,15 @@ export function showMail(parent,address,subject,body,nextStep,validate,isCurrent
  const open=action('Open in email app',()=>{
   if(checking||!current())return;
   const href='mailto:'+encodeURIComponent(address)+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(body);
-  return openMailWindow(href,useDraft,feedback,context);
+  return openMailWindow(href,useDraft,feedback,context,()=>{copyOptions.open=true;copySummary.focus();});
  });
- message.append(node('h4','Review email draft'),open,node('p','For webmail, copy each field into a new email. '+nextStep,'field-help'));
+ open.dataset.actionStyle='primary';
+ const heading=node('h4','Review email draft');
+ heading.tabIndex=-1;
+ message.append(heading);
+ const fields=node('div',null,'mail-review-fields');
  for(const [label,copyLabel,value] of [['To','recipient',address],['Subject','subject',subject],['Message','message',body]]){
-  const row=node('div',null,'assessment-mail-field'),wrapper=node('label',null,'workflow-field');
+  const wrapper=node('label',null,'workflow-field');
   const input=node(label==='Message'?'textarea':'input');input.readOnly=true;input.value=value;
   if(label==='Message')input.rows=6;
   wrapper.append(node('span',label,'field-label'),input);
@@ -57,7 +65,8 @@ export function showMail(parent,address,subject,body,nextStep,validate,isCurrent
    try{await navigator.clipboard.writeText(value);feedback.textContent=label+' copied.';}
    catch{input.focus();input.select();feedback.textContent=label+' selected. Use the Copy command on your device.';}
   }));
-  row.append(wrapper,copy);message.append(row);
+  fields.append(wrapper);copyActions.append(copy);
  }
- message.append(feedback);parent.replaceChildren(message);
+ message.append(fields,node('p',nextStep,'field-help'),open,copyOptions,feedback);parent.replaceChildren(message);
+ if(invoker&&document.activeElement===invoker)heading.focus();
 }

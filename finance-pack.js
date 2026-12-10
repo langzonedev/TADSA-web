@@ -397,7 +397,8 @@ export function renderFinancePack(parent,project,lifecycle,options={}){
    const p=await request('projects/'+project.id);
    return Promise.all([p,request('projects/'+p.id+'/lifecycle'),request('clients/'+p.clientId),request('projects/'+p.id+'/admin-details')]);
   };
-  clientControls.append(action('Prepare client quote email draft',async()=>{
+  clientControls.append(action('Prepare client quote email draft',async event=>{
+   const invoker=event?.currentTarget;
    const version=++draftVersion,isCurrent=()=>version===draftVersion&&clientControls.isConnected;
    preview.replaceChildren();
    try{
@@ -408,7 +409,7 @@ export function renderFinancePack(parent,project,lifecycle,options={}){
     showQuoteRecipient(client,details);
     const address=clientDraft.recipient.trim(),draft=clientQuoteDraft(p,current,address);
     showMail(preview,address,draft.subject,draft.body,'Open the downloaded quote, save it as a PDF from the print menu, and attach that PDF before sending. Then record the send in the workflow.',
-     async()=>assertStableDocumentSnapshot(reviewed,await readDraft()),isCurrent,'quote');
+     async()=>assertStableDocumentSnapshot(reviewed,await readDraft()),isCurrent,'quote',invoker);
    }catch(error){if(isCurrent())preview.replaceChildren(notice(error.message,true));}
   }),preview);
  }

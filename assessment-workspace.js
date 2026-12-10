@@ -49,6 +49,7 @@ function renderPreparation(parent,project,current,admin,templates,files){
  const preview=node('article',null,'panel assessment-preview');preview.hidden=true;
  let previewContext;
  editor(parent,'assessment-pack/'+project.id,initial,'Prepare the assessment documents',(form,d)=>{
+  if(pack)form.append(node('p','Save revised instructions to create a new document set. Record sending again when you send the new files.','field-help'));
   const instructions=field(form,'Instructions to the technical member',d,'instructions','textarea');instructions.required=true;instructions.maxLength=2000;
   const choices=[['0','CRM Excel report · filled in with this client and project']];
   if(isFW)choices.unshift(['fw','Freedom Wheels clinic assessment · editable Word form']);
@@ -117,52 +118,73 @@ function recipientFields(parent,label,choices,preferred=''){
  }};
 }
 
-function renderDispatch(parent,project,current,client,files,options){
+function assessmentDisclosure(label){
+ const details=node('details',null,'care-details workflow-disclosure');
+ details.append(node('summary',label));
+ return details;
+}
+
+function renderDispatch(parent,support,project,current,client,files,options){
  const state=current.state,pack=state.assessmentPack;if(!pack)return;
  const requestFile=files.items.find(f=>f.id===pack.requestFileId),reportFile=files.items.find(f=>f.id===pack.reportFileId);
- const box=node('section',null,'panel workflow-panel');parent.append(box);box.append(node('h3','Saved assessment documents'));
- if(!requestFile||!reportFile){box.append(notice('One of the recorded files is unavailable. Check Project files before sending.',true));return;}
+ const alreadySent=state.assessmentDispatch?.requestFileId===pack.requestFileId;
+ const box=alreadySent?assessmentDisclosure('Review sent documents and technician email'):node('section',null,'workflow-dispatch');
+ if(alreadySent)parent.append(node('p','Assessment request recorded as sent to '+state.assessmentDispatch.technicianName+' on '+state.assessmentDispatch.sentOn+'.'));
+ else box.append(node('h3','Send the assessment documents'));
+ parent.append(box);
+ if(options.openFiles)support.append(action('Open Project files',options.openProjectFiles||options.openFiles));
+ if(!requestFile||!reportFile){
+  parent.prepend(notice('One of the recorded files is unavailable. Check Project files before sending.',true));
+  if(options.openFiles)support.open=true;
+  return;
+ }
  const feedback=node('div'),bar=node('div',null,'actions');
  const fileButton=(label,file)=>action(label,async()=>{try{await downloadProjectFile(project.id,file.id,file.name);}catch(e){feedback.replaceChildren(notice(e.message,true));}});
  bar.append(fileButton('Download assessment request',requestFile),fileButton('Download assessment report form',reportFile));
- if(options.openFiles)bar.append(action('Open Project files',options.openProjectFiles||options.openFiles));
- if(!held(current))bar.append(action('Review or amend instructions',()=>parent.querySelector('textarea[aria-label="Instructions to the technical member"]')?.focus()));
- box.append(node('p','Download the saved request and report form and attach both to the technician’s email. Save any revised instructions before sending.'),bar,feedback);
+ box.append(node('p','Download both files to attach to the technician’s email.'),bar,feedback);
  if(pack.reportTemplateRevision===0&&reportFile.name.toLowerCase().endsWith('.docx')&&!reportFile.name.toLowerCase().endsWith('-freedom-wheels-assessment.docx')&&!held(current))box.append(node('p','This saved pack has the earlier Word report. Saving a new pack creates the selected report and requires a new send confirmation.','field-help'));
- if(state.assessmentDispatch)box.append(node('p','Assessment request recorded as sent to '+state.assessmentDispatch.technicianName+' on '+state.assessmentDispatch.sentOn+'.'));
  if(held(current))return;
  const team=project.relationships.filter(r=>r.role==='Technician'&&r.type==='person');
  if(!team.length){box.append(link('Assign a technician to prepare the emails','coordination/'+project.id));return;}
  const tech=recipientFields(box,'Assigned technician',team,project.coordination.technicianId?'person/'+project.coordination.technicianId:team.length===1?'person/'+team[0].id:'');
- const alreadySent=state.assessmentDispatch?.requestFileId===pack.requestFileId;
  let techDraft=0,contactDraft=0;
- const mail=node('div');box.append(action('Prepare technician email',async()=>{const ticket=++techDraft;try{
+ const mail=node('div');
+ const prepareEmail=action('Prepare technician email',async()=>{const ticket=++techDraft;try{
   const person=tech.read();await checkCurrent(person);if(ticket!==techDraft)return;
   const nextStep='Attach the request and report form before sending.'+(alreadySent?'':' Then record the send below.');
-  showMail(mail,person.email,'Assessment request · TADSA '+project.reference,'Hi '+person.name+',\n\nPlease see the attached assessment request and report form for project '+project.reference+'. Please complete the report after the visit and return it to the project manager.\n\nThanks',nextStep,()=>checkCurrent(person),()=>ticket===techDraft);
- }catch(e){if(ticket===techDraft)mail.replaceChildren(notice(e.message,true));}}),mail);
+  showMail(mail,person.email,'Assessment request · TADSA '+project.reference,'Hi '+person.name+',\n\nPlease see the attached assessment request and report form for project '+project.reference+'. Please complete the report after the visit and return it to the project manager.\n\nThanks',nextStep,()=>checkCurrent(person),()=>ticket===techDraft,'assessment',prepareEmail);
+ }catch(e){if(ticket===techDraft)mail.replaceChildren(notice(e.message,true));}});
+ if(!alreadySent){
+  prepareEmail.dataset.actionStyle='primary';
+  prepareEmail.classList.add('prepare-technician-email');
+ }
+ box.append(prepareEmail,mail);
  let confirmation;
- if(!alreadySent)editor(box,'assessment-send/'+project.id+'/'+pack.requestFileId,{version:current.version,sentOn:today(),confirmed:false},null,(form,d)=>{
-  field(form,'Assessment request sent date',d,'sentOn','date').required=true;
-  if(!d.pending)d.confirmed=false;
-  confirmation=field(form,'I sent the request and report form to the selected technician',d,'confirmed','checkbox');confirmation.required=true;
-  if(d.pending){tech.choose.disabled=true;tech.email.disabled=true;form.append(node('p','Retry the recorded send to '+d.pending.data.technicianName+' at '+d.pending.data.technicianEmail+'.'));}
- },'projects/'+project.id+'/lifecycle','PUT',async d=>{if(!d.confirmed)throw Error('Confirm the documents have been sent.');const ticket=techDraft,p=tech.read();await checkCurrent(p);if(ticket!==techDraft||!d.confirmed)throw Error('Review the selected technician and confirm sending again.');
-  return {requestId:d.requestId,version:d.version,action:'assessmentRequestSent',data:{sentOn:d.sentOn,technicianId:p.id,technicianName:p.name,technicianEmail:p.email,requestFileId:pack.requestFileId,reportFileId:pack.reportFileId}};
- },{saveLabel:'Record assessment request sent'});
+ if(!alreadySent){
+  const recordSend=assessmentDisclosure('Record sending to the technician');
+  box.append(recordSend);
+  editor(recordSend,'assessment-send/'+project.id+'/'+pack.requestFileId,{version:current.version,sentOn:today(),confirmed:false},null,(form,d)=>{
+   field(form,'Assessment request sent date',d,'sentOn','date').required=true;
+   if(!d.pending)d.confirmed=false;
+   confirmation=field(form,'I sent the request and report form to the selected technician',d,'confirmed','checkbox');confirmation.required=true;
+   if(d.pending){tech.choose.disabled=true;tech.email.disabled=true;form.append(node('p','Retry the recorded send to '+d.pending.data.technicianName+' at '+d.pending.data.technicianEmail+'.'));}
+  },'projects/'+project.id+'/lifecycle','PUT',async d=>{if(!d.confirmed)throw Error('Confirm the documents have been sent.');const ticket=techDraft,p=tech.read();await checkCurrent(p);if(ticket!==techDraft||!d.confirmed)throw Error('Review the selected technician and confirm sending again.');
+   return {requestId:d.requestId,version:d.version,action:'assessmentRequestSent',data:{sentOn:d.sentOn,technicianId:p.id,technicianName:p.name,technicianEmail:p.email,requestFileId:pack.requestFileId,reportFileId:pack.reportFileId}};
+  },{saveLabel:'Record assessment request sent'});
+ }
  const visitDraft=node('div');
  const clearPreviews=()=>{mail.replaceChildren();visitDraft.replaceChildren();if(confirmation?.checked){confirmation.checked=false;confirmation.dispatchEvent(new Event('change',{bubbles:true}));}};
  const resetRecipient=()=>{techDraft++;contactDraft++;clearPreviews();};
  tech.choose.addEventListener('change',resetRecipient);tech.email.addEventListener('input',resetRecipient);
- const arrange=node('section',null,'panel workflow-panel');parent.append(arrange);arrange.append(node('h3','Ask a contact to arrange the visit'));
+ const arrange=node('section',null,'workflow-visit');support.append(arrange);arrange.append(node('h3','Ask a contact to arrange the visit'));
  const contacts=arrangingContacts(project,client);
  if(!contacts.length){arrange.append(node('p','Link the referrer or arranging contact to the project or client to prepare their email.'));if(options.openContacts)arrange.append(action('Open project contacts',options.openContacts));return;}
  const ref=recipientFields(arrange,'Arranging contact',contacts);
  const resetContact=()=>{contactDraft++;visitDraft.replaceChildren();};
  ref.choose.addEventListener('change',resetContact);ref.email.addEventListener('input',resetContact);
- arrange.append(action('Prepare visit arrangement email',async()=>{const ticket=++contactDraft;try{
+ arrange.append(action('Prepare visit arrangement email',async event=>{const invoker=event?.currentTarget,ticket=++contactDraft;try{
   const person=tech.read(),recipient=ref.read();await checkCurrent(person,recipient);if(ticket!==contactDraft)return;
-  showMail(visitDraft,recipient.email,'Arrange an assessment visit · TADSA '+project.reference,'Hi '+recipient.name+',\n\nCould you please contact '+person.name+' ('+person.email+') to arrange a mutually suitable time with the client for the assessment visit for TADSA project '+project.reference+'?\n\nThanks','Send the visit arrangement from your mailbox.',()=>checkCurrent(person,recipient),()=>ticket===contactDraft);
+  showMail(visitDraft,recipient.email,'Arrange an assessment visit · TADSA '+project.reference,'Hi '+recipient.name+',\n\nCould you please contact '+person.name+' ('+person.email+') to arrange a mutually suitable time with the client for the assessment visit for TADSA project '+project.reference+'?\n\nThanks','Send the visit arrangement from your mailbox.',()=>checkCurrent(person,recipient),()=>ticket===contactDraft,'assessment',invoker);
  }catch(e){if(ticket===contactDraft)visitDraft.replaceChildren(notice(e.message,true));}}),visitDraft);
  async function checkCurrent(person,recipient){
   const originalTech=techDraft,originalContact=contactDraft;
@@ -186,7 +208,14 @@ export async function renderAssessmentWorkspace(parent,project,current,options={
  try{
   const [client,admin,templates,files]=await Promise.all([request('clients/'+project.clientId),options.adminDetails??request('projects/'+project.id+'/admin-details'),request('assessment-templates'),request('projects/'+project.id+'/attachments')]);
   if(held(current))slot.append(notice('Resume the assessment before preparing documents or recording dispatch.'));
-  renderDispatch(slot,project,current,client,files,options);
-  if(!held(current))renderPreparation(slot,project,current,admin,templates,files);
+  if(!current.state.assessmentPack){
+   if(!held(current))renderPreparation(slot,project,current,admin,templates,files);
+   return;
+  }
+  const support=assessmentDisclosure(held(current)?'Project files':'Amend documents or arrange the visit');
+  support.classList.add('workflow-supporting-actions');
+  renderDispatch(slot,support,project,current,client,files,options);
+  if(!held(current))renderPreparation(support,project,current,admin,templates,files);
+  if(support.children.length>1)slot.append(support);
  }catch(e){slot.append(notice('The assessment documents could not be loaded. '+e.message,true));}
 }

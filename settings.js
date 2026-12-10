@@ -2,9 +2,11 @@ import {attachAddressLookup,renderLookupSettings} from './address-lookup.js';
 import {renderUpdates} from './appliance-updates.js';
 import {renderAssessmentTemplateDownloads} from './assessment-templates.js';
 import {node,request,field,editor,action,notice} from './project-care.js';
+import {pendingDrafts} from './draft-review.js';
 let host;
 export const configureSettings=value=>{host=value;};
 const backupDrafts=new Map();
+let backupsExpanded=false;
 const preferenceKey='tadsa-preferences-v1';
 const money=cents=>new Intl.NumberFormat('en-AU',{style:'currency',currency:'AUD'}).format(cents/100);
 const backupCountLabels={persons:'People',people:'People',clients:'Clients',projects:'Projects',organisations:'Organisations',audit_events:'Project audit history',case_notes:'Case notes',notes:'Case notes',case_invoices:'Draft invoices',invoices:'Draft invoices',invoice_payments:'Recorded receipts',project_attachments:'Project file records',attachments:'Available project files',person_profile_details:'Person details',project_admin_details:'Project administration details',project_feedback:'Feedback entries',invoice_references:'Invoice references'};
@@ -34,7 +36,12 @@ export async function renderSettings(view){
 }
 
 async function renderBackups(view){
- const backups=await request('backups'),section=node('section',null,'panel workflow-panel');section.append(node('h2','Backup and restore'),node('p',backups.capabilities.import?'Device backups contain this browser’s saved demonstration records and files. Keep exported backups private.':'Create and download a backup before important changes. Restore first prepares and checks a separate candidate, then requires an explicit replacement decision.','field-help'));view.append(section);
+ const backups=await request('backups'),section=node('details',null,'care-details settings-backup');
+ const unfinished=pendingDrafts().some(d=>['care:backup-create','care:backup-import'].includes(d.token));
+ const reviewPending=backups.items.some(item=>{const d=backupDrafts.get(item.id);return d&&(d.preview||d.result?.ready||d.activate||d.discard);});
+ section.open=backupsExpanded||unfinished||reviewPending;
+ section.ontoggle=()=>{if(section.isConnected)backupsExpanded=section.open;};
+ section.append(node('summary','Backup and restore'),node('p',backups.capabilities.import?'Device backups contain this browser’s saved demonstration records and files. Keep exported backups private.':'Create and download a backup before important changes. Restore first prepares and checks a separate candidate, then requires an explicit replacement decision.','field-help'));view.append(section);
  editor(section,'backup-create',{},'Create a backup',form=>form.append(node('p','Capture the current workspace. Existing data stays in place.','field-help')),'backups','POST',d=>({requestId:d.requestId}));
  if(backups.capabilities.import){editor(section,'backup-import',{},'Import a device backup',(form,d)=>{const f=field(form,'Choose an exported JSON backup',{},'file','file');f.accept='.json,application/json';f.required=!d.file&&!d.pending;f.onchange=()=>{d.file=f.files[0];};if(d.file)form.append(node('p',d.file.name));},'backups/import','POST',async d=>{if(!d.file)throw Error('Choose a backup file.');if(d.file.size>256*1024*1024)throw Error('Backup exceeds the 256 MB import limit. Your workspace has not changed.');let data;try{data=JSON.parse(await d.file.text());}catch{throw Error('This file is not readable JSON. Your current workspace has not changed.');}return {requestId:d.requestId,name:d.file.name,data};});}
  if(!backups.items.length)section.append(node('p','No backups recorded yet.','field-help'));

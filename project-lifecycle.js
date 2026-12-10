@@ -5,6 +5,33 @@ import {lifecycleReturnTargets,lifecycleCostTypes,lifecycleCostLabels,quoteRevis
 import {clientQuoteUnavailableReason,renderFinancePack,renderWorkflowRequestDownloads} from './finance-pack.js';
 import {renderAssessmentWorkspace} from './assessment-workspace.js';
 import {createRecordPicker} from './record-picker.js';
+import {pendingDrafts} from './draft-review.js';
+
+const assessmentReferenceChoices=new Map();
+let narrowReferenceLayout;
+
+function setReferenceOpen(reference){
+ const preferred=assessmentReferenceChoices.get(reference.dataset.projectId);
+ const open=preferred??!narrowReferenceLayout?.matches;
+ // A resize must not hide the link that currently has keyboard focus.
+ const focused=document.activeElement;
+ reference.open=open||(reference.contains(focused)&&!reference.firstElementChild.contains(focused));
+}
+
+function assessmentReference(projectId,hasTechnician){
+ if(!narrowReferenceLayout&&window.matchMedia){
+  narrowReferenceLayout=window.matchMedia('(max-width: 1000px)');
+  narrowReferenceLayout.addEventListener('change',()=>{
+   for(const reference of document.querySelectorAll('.assessment-reference'))setReferenceOpen(reference);
+  });
+ }
+ const reference=node('details',null,'panel task-evidence assessment-reference');
+ reference.dataset.projectId=projectId;
+ const summary=node('summary',hasTechnician?'Project context':'Project context · Lead technician not assigned');
+ summary.addEventListener('click',()=>assessmentReferenceChoices.set(projectId,!reference.open));
+ reference.append(summary);setReferenceOpen(reference);
+ return reference;
+}
 const names={enquiry:'Enquiry',assessment:'Assessment',assessment_review:'Assessment review',quote:'Costing and quote',peer_review:'Technical peer review',client_acceptance:'Client acceptance',finance_clearance:'Finance clearance',work_request:'Work Request',work:'Technical work',customer_signoff:'Customer sign-off',finance_handoff:'Cost summary to Finance',finance_finalisation:'Finance finalisation',ready_to_close:'Ready to close',closed:'Closed'};
 const actionNames={memberNoCosts:'Technician confirmed no costs',returnPayment:'Technician reimbursement recorded',returnNoPayment:'No payment authorised',finaliseCostSummary:'All returns received',reviseCostSummary:'Cost summary reopened',assessmentPackPrepared:'Assessment documents saved',assessmentRequestSent:'Assessment request sent',begin:'Guided workflow started',assessmentDecision:'Assessment decision',assessmentComplete:'Assessment completed',assessmentReview:'Assessment reviewed',workRequest:'Work Request sent',financeHandoff:'Cost summary sent to Finance',quote:'Quote saved',issueQuote:'Quote sent recorded',peerReview:'Technical peer review',acceptQuote:'Client acceptance',revise:'Quote revision requested',returnTo:'Returned to an earlier step',financeClearance:'Finance clearance',work:'Technical work updated',signoff:'Customer sign-off',costReturn:'Actual cost return',financeFinalise:'Finance finalisation',close:'Project closed',cancel:'Project cancelled',reopen:'Project reopened'};
 const money=value=>new Intl.NumberFormat('en-AU',{style:'currency',currency:'AUD'}).format((value??0)/100);
@@ -92,19 +119,35 @@ export async function renderLifecycle(parent,project,options={}){
  const stages=Object.keys(names).filter(key=>key!=='closed'&&(s.schema===2?key!=='peer_review'&&(key!=='finance_clearance'||requiresBuildPayment(s,{programme:current.programme??''})):!['assessment_review','work_request','finance_handoff'].includes(key)));
  if(stage==='closed'&&!declinedEnquiry)box.append(node('p','Workflow complete','field-help'));
  const guidance={enquiry:'Decide whether an assessment is needed before preparing a quote.',assessment:'Arrange the assessment, add its documents, then record the findings.',assessment_review:'Review the assessment for engineering quality, safety and costs before quoting.',work_request:'Prepare and send the Work Request for the accepted quote. This is the recorded authorisation to carry out the work.',quote:'Record the proposed work and estimated costs for technical review.',peer_review:'Have a technical member review this solution and its costing.',client_acceptance:'Share the reviewed quote, then record the client’s confirmation.',finance_clearance:requiresBuildPayment(s,{programme:current.programme??''})?'Invoice before build: Finance must confirm payment received for this quote before purchasing or building. Assessment can proceed before payment.':'Prepare the invoice and Finance handoff. Record Finance’s payment confirmation or approved exception before work starts.',work:'Record progress and hours, then confirm the work is complete.',customer_signoff:'Record the customer’s acceptance of the completed work.',finance_handoff:'Record the actual cost return, review the cost summary and record when it is sent to Finance.',finance_finalisation:s.costReturns?.length?'Send the final costs to Finance, then record their confirmation.':'Record the technician’s actual costs first. Finance confirmation follows this step.',ready_to_close:'Finance is finalised. Add a closure note to complete the project.',closed:'The complete project record, notes and files remain available.'};
- if(!declinedEnquiry)box.append(node('p',current.canCancelEnquiryWithoutFinance?'Review the request against TADSA’s remit. Accept it to begin the project under this reference, or decline it and record the reason.':(stage==='assessment'?(s.assessmentDispatch?'Follow up the visit and record the returned report.':'Prepare the request and report form, then arrange the assessment visit.'):guidance[stage]),'field-help'));
+ if(!declinedEnquiry&&!(stage==='assessment'&&s.assessmentPack)){
+  const prompt=current.canCancelEnquiryWithoutFinance?'Review the request against TADSA’s remit. Accept it to begin the project under this reference, or decline it and record the reason.':guidance[stage];
+  box.append(node('p',prompt,'field-help'));
+ }
  const recordTarget=options.recordTarget??stageSection(parent,'Project record',false),actionsTarget=options.actionsTarget??stageSection(parent,'Project actions',false);
  const holdReasons=(current.workGate?.reasons??[]).filter(r=>/hold|stop/i.test(r));if(holdReasons.length)box.append(notice(holdReasons.join(' ')));else if(stage==='work'&&current.workGate?.reasons?.length)box.append(notice(current.workGate.reasons.join(' ')));if(s.revisionRequested)box.append(notice('Changes to address: '+s.revisionRequested.reason));
  if(current.workGate?.reasons?.some(r=>/hold|stop/i.test(r)))box.append(link('Review hold or client stop','operations/'+id+'/holds'));
  const [technicians,contacts,adminDetails]=await Promise.all([stage==='peer_review'?request('technicians'):{items:(project.relationships??[]).filter(person=>person.role==='Technician')},loadLifecyclePeople(project,s),options.adminDetails??request(`projects/${id}/admin-details`)]);
  const isFreedomWheels=adminDetails.programme==='FW',delivery=s.history.findLast(e=>e.action==='work'&&e.data.deliveredOn)?.data;
  const followUp=workflowFollowUp(s,adminDetails.followUpOn);
- if(followUp){const panel=node('section',null,'workflow-follow-up');panel.append(node('h3','Review and follow-up'),node('p',followUp.prompt),node('p',followUp.timing),node('p','This is the project’s shared follow-up date. It does not send reminders or place work on hold.','field-help'));if(options.openFollowUp){const followUpAction=action('Update follow-up date',options.openFollowUp);followUpAction.classList.add('workflow-follow-up-action');panel.append(followUpAction);}box.append(panel);}
+ if(followUp){
+  const panel=node('div',null,'workflow-follow-up');
+  panel.append(node('p',followUp.timing));
+  if(options.openFollowUp){
+   const followUpAction=action('Update follow-up date',options.openFollowUp);
+   followUpAction.dataset.actionStyle='secondary';
+   followUpAction.classList.add('workflow-follow-up-action');
+   panel.append(followUpAction);
+  }
+  box.append(panel);
+ }
  const partyList=node('datalist');partyList.id='lifecycle-parties';for(const person of contacts.items){const option=node('option');option.value=person.name;partyList.append(option);}box.append(partyList);
  const currentQuote=quote?`Revision ${quote.version} · ${money(quote.totalCents)}`:'No quote yet';
  if(options.contextTarget){
-  const context=options.contextTarget,brief=node('section',null,'panel task-evidence');brief.append(node('h2','Project context'),node('p',project.summary||project.title));
   const tech=technicians.items.find(t=>t.id===project.coordination?.technicianId);
+  const context=options.contextTarget;
+  const brief=stage==='assessment'?assessmentReference(project.id,Boolean(tech)):node('section',null,'panel task-evidence');
+  if(stage!=='assessment')brief.append(node('h2','Project context'));
+  brief.append(node('p',project.summary||project.title));
   brief.append(node('p','Client: '+project.clientName),tech?link('Lead technician: '+tech.name,'person/'+tech.id):node('p','Lead technician not assigned.','field-help'));
   if(project.coordination?.requiredSkills?.length)brief.append(node('p','Required skills: '+project.coordination.requiredSkills.join(', ')));
   if(['enquiry','assessment','quote','work','customer_signoff'].includes(stage))context.append(brief);
@@ -176,7 +219,12 @@ export async function renderLifecycle(parent,project,options={}){
  }
  if(stage==='assessment'){
   await renderAssessmentWorkspace(assessment,project,current,options);
-  const findings=node('details',null,'care-details');findings.append(node('summary','Record the returned assessment report'));assessment.append(findings);
+  const findings=node('details',null,'care-details workflow-disclosure');findings.append(node('summary','Record the returned assessment report'));
+  if(s.assessmentDispatch){
+   findings.open=true;
+   findings.classList.add('workflow-report-next');
+   assessment.insertBefore(findings,assessment.querySelector('.assessment-workspace'));
+  }else assessment.append(findings);
   if(options.openFiles)findings.append(action('Upload assessment report and supporting files',options.openFiles));
   const priorEstimate=s.history.findLast(item=>item.action==='assessmentComplete')?.data.estimate??{};form(findings,id,current,'assessmentComplete','Complete assessment',{notes:s.history.findLast(item=>item.action==='assessmentComplete')?.data.notes??'',materialCost:priorEstimate.materialCostCents===undefined?'':String(priorEstimate.materialCostCents/100),workHours:priorEstimate.workMinutes===undefined?'':String(Math.round(priorEstimate.workMinutes/60*1000)/1000),travelHours:priorEstimate.travelMinutes===undefined?'':String(Math.round(priorEstimate.travelMinutes/60*1000)/1000),travelDistance:priorEstimate.travelDistanceMilliKm===undefined?'':String(priorEstimate.travelDistanceMilliKm/1000)},(f,d)=>{noteField(f,d,'Assessment findings and safety considerations').required=true;field(f,'Estimated material costs ($ AUD)',d,'materialCost').inputMode='decimal';field(f,'Estimated work hours',d,'workHours').inputMode='decimal';field(f,'Estimated travel hours (return travel)',d,'travelHours').inputMode='decimal';field(f,'Estimated total travel distance (km)',d,'travelDistance').inputMode='decimal';f.append(node('p','Enter the technical member’s estimates when available. Leave unknown values blank. These are quote inputs, not actual expense reimbursements; no mileage rate is inferred.','field-help'));},d=>{const estimate={};for(const [key,fieldName,multiplier] of [['materialCostCents','materialCost',100],['workMinutes','workHours',60],['travelMinutes','travelHours',60],['travelDistanceMilliKm','travelDistance',1000]])if(d[fieldName]!==''){if(!/^\d+(\.\d{1,3})?$/.test(d[fieldName]))throw Error('Enter valid positive estimates or leave unknown values blank.');estimate[key]=Math.round(Number(d[fieldName])*multiplier);}return {notes:d.notes,...(Object.keys(estimate).length?{estimate}:{})};});
  }
@@ -201,11 +249,12 @@ export async function renderLifecycle(parent,project,options={}){
  if(s.acceptance)acceptance.append(node('p',`Revision ${s.acceptance.quoteVersion} accepted by ${s.acceptance.acceptedBy} · ${s.acceptance.date}`));
  const issued=s.history.findLast(e=>e.action==='issueQuote'&&e.data.quoteVersion===quote?.version);if(issued)acceptance.append(node('p','Quote sent: '+issued.data.sentOn));
  if(stage==='client_acceptance'){
-  const send=node('section',null,'workflow-response-step');send.append(node('h3','1. Send the quote'));acceptance.append(send);
+  const send=node(issued?'details':'section',null,issued?'care-details workflow-disclosure':'workflow-response-step');
+  send.append(node(issued?'summary':'h3',issued?'Review or resend the issued quote':'Send the quote'));
+  if(!issued)acceptance.append(send);
   renderFinancePack(send,project,current,{quoteOnly:true});
-  if(issued)send.append(notice('Completed — this quote was recorded as sent on '+issued.data.sentOn+'.'));
-  else if(!clientQuoteUnavailableReason(current))form(send,id,current,'issueQuote','Record quote sent',{sentOn:today()},(f,d)=>{field(f,'Quote sent date',d,'sentOn','date').required=true;f.append(node('p','Record the date you actually sent this revision. Saving or downloading a quote does not send it.','field-help'));},d=>({quoteVersion:quote.version,sentOn:d.sentOn}));
-  const response=node('section',null,'workflow-response-step');response.append(node('h3','2. Record the client response'));acceptance.append(response);
+  if(!issued&&!clientQuoteUnavailableReason(current))form(send,id,current,'issueQuote','Record quote sent',{sentOn:today()},(f,d)=>{field(f,'Quote sent date',d,'sentOn','date').required=true;f.append(node('p','Record the date you actually sent this revision. Saving or downloading a quote does not send it.','field-help'));},d=>({quoteVersion:quote.version,sentOn:d.sentOn}));
+  const response=node('section',null,'workflow-response-step');response.append(node('h3','Record the client response'));acceptance.append(response);
   if(!issued)response.append(node('p','Available after you record sending this quote. You can return later to record the response.','field-help'));
   else {
    form(response,id,current,'acceptQuote','Record client acceptance',{acceptedBy:project.clientName,reference:'',date:today()},(f,d)=>{evidence(f,d,'Client or authorised representative','date',contacts.items);f.append(node('p','Record actual confirmation for '+currentQuote+'. An enquiry form or NDIS number is not quote acceptance.','field-help'));},d=>({quoteVersion:quote.version,acceptedBy:d.acceptedBy,reference:d.reference,date:d.date}));
@@ -213,6 +262,8 @@ export async function renderLifecycle(parent,project,options={}){
    declined.append(node('p','If the client wants a different solution or declines this quote, record their response and return to quotation. No work is authorised. To stop the project altogether, use Cancel this project. To wait for a decision, use Hold or resume work.','field-help'));
    form(declined,id,current,'revise','Record decline / changes and revise quote',{reason:''},(f,d)=>field(f,'Client response and reason for revision',d,'reason','textarea').required=true,d=>({reason:'Client declined or requested changes: '+d.reason}));
    const actions=node('div',null,'actions');if(options.openHold)actions.append(action('Hold or resume work',options.openHold));if(options.openAction)actions.append(action('Cancel this project',()=>options.openAction('Cancel this project')));declined.append(actions);
+   if(clientQuoteUnavailableReason(current))send.open=true;
+   acceptance.append(send);
   }
  }
  const finance=stageSection(box,'Finance clearance before work',stage==='finance_clearance');finance.hidden=!s.financeClearance&&stage!=='finance_clearance';if(stage==='finance_clearance')finance.append(link('Prepare draft invoice','operations/'+id+'/invoices'));
@@ -263,5 +314,13 @@ export async function renderLifecycle(parent,project,options={}){
  }
  // The active gate is always visible; only optional record/history stays collapsible.
  for(const details of box.querySelectorAll('.lifecycle-current-step > details.lifecycle-section')){const section=node('section',null,'lifecycle-current-substep');for(const child of [...details.children])section.append(child.tagName==='SUMMARY'?node('h4',child.textContent):child);details.replaceWith(section);}
+ // A task disclosure may have been closed before a save failed or an operator navigated away.
+ const retained=new Set(pendingDrafts().map(draft=>draft.token));
+ if(retained.size)for(const form of box.querySelectorAll('form[data-draft-key]')){
+  if(!retained.has(form.dataset.draftKey))continue;
+  for(let parent=form.parentElement;parent&&parent!==box;parent=parent.parentElement){
+   if(parent.tagName==='DETAILS')parent.open=true;
+  }
+ }
  return current;
 }
