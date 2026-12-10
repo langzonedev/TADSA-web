@@ -35,13 +35,15 @@ export function clientMatchLocation(client={}) {
   const suffix=addressPostalSuffix(client.workAddress);
   return {source:'client-work',address:client.workAddress||'',suburb:'',state:suffix?.state??'',postcode:suffix?.postcode??'',geocode:preserveGeocode(undefined,client.workGeocode,[client.workAddress])};
  }
- return {source:'client-residential',state:client.residentialState||'',address:client.residentialAddress||client.workAddress||'',suburb:client.residentialSuburb||'',postcode:client.residentialPostcode||addressPostalSuffix(client.residentialAddress)?.postcode||'',geocode:preserveGeocode(undefined,client.residentialGeocode,residentialGeocodeValues(client))};
+ return {source:'client-residential',state:client.residentialState||'',address:[client.residentialAddress,client.residentialAddressLine2].filter(Boolean).join(', ')||client.workAddress||'',suburb:client.residentialSuburb||'',postcode:client.residentialPostcode||addressPostalSuffix(client.residentialAddress)?.postcode||'',geocode:preserveGeocode(undefined,client.residentialGeocode,residentialGeocodeValues(client))};
 }
 
 export function projectMatchLocation(stored={},client={}) {
  const area=stored.serviceArea||'',inherited=clientMatchLocation(client);
  // Older work plans may save the displayed client street when only funding fields change.
- const copiedStreet=stored.location&&addressKey([stored.location])===addressKey([inherited.address]);
+ const inheritedStreets=[inherited.address];
+ if(inherited.source==='client-residential'&&client.residentialAddressLine2)inheritedStreets.push(client.residentialAddress);
+ const copiedStreet=stored.location&&inheritedStreets.some(street=>addressKey([stored.location])===addressKey([street]));
  if(!stored.suburb&&!stored.postcode&&!stored.geocode&&(!stored.location||copiedStreet))return {...inherited,serviceArea:area};
  return {source:'project',address:stored.location||'',suburb:stored.suburb||'',postcode:stored.postcode||addressPostalSuffix(stored.location)?.postcode||'',serviceArea:area,
   geocode:preserveGeocode(undefined,stored.geocode,[stored.location,stored.suburb,stored.postcode])};

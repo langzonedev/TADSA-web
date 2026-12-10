@@ -1,12 +1,17 @@
 import {AUSTRALIAN_STATES} from './client-address.js';
+import {validParticipantNumber} from './profile-details-model.js';
 import {reviewDay} from './project-details-model.js';
 import {referralContactNumber} from './website-referral-matches.js';
 
 export const intakeChannelLabels={website:'Website form email',phone:'Phone call',other:'Other enquiry'};
 
 // Earlier projects may have no recorded channel. A saved website referral identifies its source.
-export function intakeMetadata(record){
+export function intakeMetadata(record,{creating=false}={}){
   const metadata={};
+  if(creating&&Object.hasOwn(record,'programme')){
+    if(!['TAD','FW'].includes(record.programme))throw Object.assign(Error('Choose TAD or Freedom Wheels for this enquiry.'),{status:422});
+    metadata.programme=record.programme;
+  }
   if(Object.hasOwn(record,'intakeChannel')){
     const channel=record.intakeChannel;
     if(typeof channel!=='string'||!Object.hasOwn(intakeChannelLabels,channel)||(channel==='website')!==Boolean(record.websiteReferral)){
@@ -39,8 +44,9 @@ export function referralBirthDate(value){
 const stateNames={'australian capital territory':'ACT','new south wales':'NSW','northern territory':'NT',
   queensland:'QLD','south australia':'SA',tasmania:'TAS',victoria:'VIC','western australia':'WA'};
 const postalState=new RegExp('(?:^|\\s)('+[...Object.keys(stateNames),...AUSTRALIAN_STATES].join('|')+')$','i');
-export function websiteResidence(text=''){
+export function websiteResidence(text='',street2=''){
   const empty={street:'',suburb:'',state:'',postcode:''};
+  if(street2&&street2.length<=250&&!/[\r\n]/.test(street2))empty.street2=street2;
   const parts=text.split(/[\n,]+/).map(part=>part.trim()).filter(Boolean);
   if(/^australia$/i.test(parts.at(-1)))parts.pop();
   if(!parts.length||/^(?:n\s*\/?\s*a|none|unknown|not supplied)$/i.test(parts.join(' ')))return empty;
@@ -62,14 +68,18 @@ export function websiteResidence(text=''){
   let street=parts.join(', '),suburb=locality;
   if(!street&&/\d/.test(locality)){street=locality;suburb='';}
   if(street.length>250||suburb.length>100)return unsplit;
-  return {street,suburb,state,postcode:postal[1]};
+  return {...empty,street,suburb,state,postcode:postal[1]};
 }
-export function referralNdisNumber(answers){
+export function suppliedNdisNumber(answers){
   const entries=(answers.additional||'').split('\n\n').map(entry=>entry.split('\n'))
     .filter(([label])=>/^NDIS (?:participant )?number$/i.test(label.trim()));
+  if(answers.participantNumber)entries.push(['Client NDIS number',answers.participantNumber]);
   if(entries.length!==1||entries[0].length!==2)return '';
-  const number=entries[0][1].trim();
-  return /^[0-9 ]{3,30}$/.test(number)&&/\d{3}/.test(number.replace(/ /g,''))?number:'';
+  return entries[0][1].trim();
+}
+export function referralNdisNumber(answers){
+  const number=suppliedNdisNumber(answers);
+  return validParticipantNumber(number)?number:'';
 }
 
 function reportedNotes(rows,max){
@@ -81,21 +91,32 @@ function reportedNotes(rows,max){
 export function referralFundingNotes(answers){
   return reportedNotes([['Quote requested before work (website)',answers.quote],
     ['NDIS funding reported by client',answers.ndis],['Authority or payment contact supplied',answers.authorityName],
-    ['Authority or payment address supplied',answers.authorityAddress]],1000);
+    ['Authority or payment address supplied',answers.authorityAddress],
+    ['Quote recipient supplied',[answers.quoteName,answers.quoteEmail,answers.quoteAddress].filter(Boolean).join(' · ')],
+    ['Invoice recipient supplied',[answers.invoiceName,answers.invoiceEmail,answers.invoiceAddress].filter(Boolean).join(' · ')]],1000);
+}
+export function referralPreferredContact(answers){
+  if(!answers?.contactRole)return '';
+  const referrer=normal(answers.contactRole)==='referrer';
+  return [answers.contactRole,referrer?answers.referrer:answers.contactName,referrer?answers.referrerPhone:answers.preferredPhone,
+    referrer?answers.referrerEmail:answers.preferredEmail,answers.contactOrganisation].filter(Boolean).join(' · ');
 }
 export function referralAssessmentInstructions(answers={}){
   const informative=value=>value&&!/^(?:n\s*\/?\s*a|none|no|not applicable|nil)[.!]?$/i.test(value.trim())?value:'';
-  return reportedNotes([['Safety issues reported on website',informative(answers.safety)],
-    ['Referrer or carer attendance requested on website',informative(answers.attendance)]],2000);
+  return reportedNotes([['Access and communication',informative(answers.access)],
+    ['Safety issues reported on website',informative(answers.safety)],
+    ['Referrer or carer attendance requested on website',informative(answers.attendance)],
+    ['Communication or support needs',informative(answers.supportDetails)||informative(answers.support)]],2000);
 }
 export function reviewableClientDetails(answers){
   const single=(value,max)=>value&&value.length<=max&&!/[\u0000-\u001f\u007f]/.test(value)?value:'';
-  const address=websiteResidence(answers.address);
+  const address=websiteResidence(answers.address,answers.addressLine2);
   const mobilePhone=referralContactNumber(answers.mobile);
+  const email=answers.clientEmail||answers.contactEmail;
   return {phone:referralContactNumber(answers.phone)||mobilePhone,mobilePhone,
     dateOfBirth:referralBirthDate(answers.birth),residence:address.street?answers.address:'',
     disability:answers.disability?.length<=1000?answers.disability:'',
-    email:/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(answers.contactEmail||'')?single(answers.contactEmail,254):'',
+    email:/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email||'')?single(email,254):'',
     ndisNumber:referralNdisNumber(answers)};
 }
 export function reviewedContactAdditions(choices,answers,current){
@@ -112,18 +133,29 @@ const fields = [
   ['need','Request','Please provide a brief description of the problem or enquire.','Please provide a brief description of the problem or enquiry.'],
   ['client','Client name','Client Name'], ['birth','Client date of birth','Client Date of Birth'],
   ['address','Client address','Client Address'], ['phone','Client phone','Client Phone'], ['mobile','Client mobile','Client Mobile'],
+  ['addressLine2','Client address line 2'], ['clientEmail','Client email address','Client email'],
+  ['participantNumber','Client NDIS number','Client NDIA Number'],
   ['disability','Disability information as supplied','Please tell us a little about your disability'],
   ['contactEmail','Client, carer or parent email','Client, Carer or Parent Email'],
   ['ndis','NDIS funding as reported','Funded by NDIS?'], ['heard','How the client heard about TADSA','How did the client know about TADSA?'],
   ['referrer','Referrer name','Referee Name'], ['referrerPhone','Referrer phone','Referee Phone / Mobile'],
   ['referrerEmail','Referrer email','Referee Email'], ['quote','Quote requested','Is a quote required before we start the project?'],
+  ['contactRole','Preferred contact role','Who should we contact regarding this referral?'],
+  ['contactName','Preferred contact name'], ['preferredPhone','Preferred contact phone'],
+  ['preferredEmail','Preferred contact email'], ['contactOrganisation','Preferred contact organisation'],
+  ['quoteName','Quote recipient name'], ['quoteEmail','Quote recipient email'], ['quoteAddress','Quote recipient address'],
+  ['invoiceName','Invoice recipient name'], ['invoiceEmail','Invoice recipient email'], ['invoiceAddress','Invoice recipient address'],
   ['authorityName','Name supplied under authority and payment','Name'], ['authorityAddress','Address supplied under authority and payment','Address'],
-  ['safety','Safety issues as reported','Are there any significant Safety Issues?'],
-  ['attendance','Referrer or carer attendance','Does your referee/carer need to be in attendance for the assessment?'],
+  ['access','Access and communication instructions','Is there anything our volunteers should know about contacting you or visiting your home?'],
+  ['safety','Safety issues as reported','Are there any significant Safety Issues?','Are there any safety considerations at your home or property that our volunteers should be aware of?'],
+  ['attendance','Referrer or carer attendance','Does your referee/carer need to be in attendance for the assessment?','Does your referrer need to be in attendance for the assessment?'],
+  ['support','Communication or support requested','Are there any other circumstances that would help volunteers prepare for a visit?'],
+  ['supportDetails','Communication or support details'],
   ['additional','Other answers from the website form']
 ];
 const normal = value => value.normalize('NFKC').toLowerCase()
-  .replace(/\(\s*(?:required|optional)\s*\)\s*[*:]*$/,'').replace(/['’]s\b/g,'')
+  .replace(/\s*\(e\.g\.[\s\S]*$/,'').replace(/\s*(?:\(drop down\)\s*)?yes\s*\/\s*no\s*$/,'')
+  .replace(/(?:\(\s*(?:required|optional|if applicable)\s*\)|\s+required)\s*[*:]*$/,'').replace(/['’]s\b/g,'')
   .replace(/\be[- ]mail\b/g,'email').replace(/&/g,' and ').replace(/[^a-z0-9]+/g,' ').trim();
 // Only use labels that identify the subject of the answer. A contact or payer
 // name elsewhere in the form is never a substitute for the client's name.
@@ -141,12 +173,27 @@ const labels = new Map(fields.filter(([key])=>key!=='additional').flatMap(([key,
 const sections = new Map(Object.entries({
   client:['Client information','Client details'],referrer:['If referred, by whom','Referrer details','Referrer information','Referee details'],
   authority:['Authority to proceed and payment information','Authority and payment details'],
+  contact:['Additional contact information'],funding:['Funding'],
+  quote:['If yes, to whom should we send the quote?','To whom should we send the quote?'],
+  invoice:['To whom should we send our invoice?'],
+  visit:['Access & Communication','Safety Considerations','Presence of others during assessment visit'],
+  support:['Communication or Support Needs'],
   other:['Other information','Additional contact details','Self','Agency','Plan manager']
 }).flatMap(([section,titles])=>titles.map(title=>[normal(title),section])));
-const scopedLabels=new Set(['name','full name','address','date of birth','dob']);
-function fieldKey(name,section){
-  if(name==='name'||name==='full name')return {client:'client',referrer:'referrer',authority:'authorityName'}[section];
-  if(name==='address')return {client:'address',authority:'authorityAddress'}[section];
+const parts={client:{'first name':'clientFirst','last name':'clientLast',day:'day',month:'month',year:'year',
+  street:'street','address line 2':'addressLine2',suburb:'suburb',postcode:'postcode',state:'state'},
+  contact:{'first name':'contactFirst','last name':'contactLast'}};
+const scopedLabels=new Set(['name','full name','address','date of birth','dob','email','phone mobile','preferred phone number',
+  'organisation business','address if no email available','address if no email','if yes please describe',...Object.keys(parts.client)]);
+function fieldKey(name,section,v2){
+  if(name==='name'||name==='full name')return {client:'client',referrer:'referrer',authority:'authorityName',contact:'contactName',quote:'quoteName',invoice:'invoiceName'}[section];
+  if(['address','address if no email available','address if no email'].includes(name))return {client:'address',authority:'authorityAddress',quote:'quoteAddress',invoice:'invoiceAddress'}[section];
+  if(name==='email')return {client:v2?'clientEmail':undefined,contact:'preferredEmail',quote:'quoteEmail',invoice:'invoiceEmail'}[section];
+  if(section==='contact'&&name==='phone mobile')return 'preferredPhone';
+  if(section==='contact'&&name==='organisation business')return 'contactOrganisation';
+  if(section==='client'&&name==='preferred phone number')return 'phone';
+  if(section==='support'&&name==='if yes please describe')return 'supportDetails';
+  if(scopedLabels.has(name)&&parts[section]?.[name])return parts[section][name];
   if(section==='client'&&['date of birth','dob'].includes(name))return 'birth';
   return labels.get(name);
 }
@@ -206,6 +253,8 @@ export function referralRows(answers) {
 
 export function readReferralRows(rows) {
   const answers={},additional=[],candidates=[];let section='';
+  const v2=rows.some(([label])=>['preferred phone number','client ndia number','additional contact information',
+    'who should we contact regarding this referral','to whom should we send our invoice'].includes(normal(label)));
   for(const [label,value] of rows){
     const name=normal(label);
     const text=clean(value);
@@ -213,7 +262,7 @@ export function readReferralRows(rows) {
       if(!referralLabelKind(label)||sections.has(name))section=sections.get(name)??'';
       continue;
     }
-    const key=fieldKey(name,section);
+    const key=fieldKey(name,section,v2);
     if(!key){
       if(label.trim()){
         additional.push(label.trim()+'\n'+text);
@@ -223,6 +272,25 @@ export function readReferralRows(rows) {
     }
     if(Object.hasOwn(answers,key))invalid('This contains repeated form fields. Select one notification at a time.');
     answers[key]=text;
+  }
+  // Some form notifications print individual inputs, others print the complete value.
+  // Mixing both could represent two submissions; never silently select one.
+  function combine(key,components,join){
+    if(!components.some(part=>Object.hasOwn(answers,part)))return;
+    if(Object.hasOwn(answers,key))invalid('This contains repeated form fields. Select one notification at a time.');
+    answers[key]=join(components.map(part=>answers[part]||''));
+    for(const part of components)delete answers[part];
+  }
+  combine('client',['clientFirst','clientLast'],values=>values.filter(Boolean).join(' '));
+  combine('contactName',['contactFirst','contactLast'],values=>values.filter(Boolean).join(' '));
+  combine('birth',['day','month','year'],([day,month,year])=>/^\d+$/.test(month)?[day,month,year].join('/'):[day,month,year].join(' '));
+  combine('address',['street','suburb','state','postcode'],([street,suburb,state,postcode])=>[street,[suburb,state,postcode].filter(Boolean).join(' ')].filter(Boolean).join('\n'));
+  if(normal(answers.contactRole||'')==='referrer'){
+    for(const [source,target] of [['contactName','referrer'],['preferredPhone','referrerPhone'],['preferredEmail','referrerEmail']]){
+      if(!answers[source])continue;
+      if(answers[target]&&answers[target]!==answers[source])invalid('The form names different referrers. Check the source before creating the enquiry.');
+      answers[target]=answers[source];delete answers[source];
+    }
   }
   if(additional.length)answers.additional=additional.join('\n\n');
   const missing=['client','need'].filter(key=>!answers[key]);

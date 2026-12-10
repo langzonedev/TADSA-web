@@ -460,13 +460,13 @@ html[data-theme=dark] .availability-workspace .availability-table button.availab
 }
 @media(min-width:1101px){
  .project-workspace .record-header{grid-template-columns:minmax(240px,.8fr) minmax(0,1.5fr);gap:16px}
- .project-workspace .record-header>.record-meta{grid-template-columns:repeat(4,minmax(0,1fr));max-width:none;align-items:stretch}
+ .project-workspace .record-header>.record-meta{grid-template-columns:repeat(5,minmax(0,1fr));max-width:none;align-items:stretch}
  .project-workspace .record-header .project-identity{grid-template-columns:auto minmax(0,1fr);gap:16px}
  .project-workspace .record-header .project-more-wrap{grid-column:1/-1;justify-self:end}
 }
 @media(min-width:801px) and (max-width:1100px){
  .project-workspace .record-header{grid-template-columns:minmax(0,1fr) auto}
- .project-workspace .record-header>.record-meta{grid-template-columns:repeat(4,minmax(0,1fr));max-width:none;width:100%}
+ .project-workspace .record-header>.record-meta{grid-template-columns:repeat(5,minmax(0,1fr));max-width:none;width:100%}
 }
 @media(max-width:800px){
  .project-workspace .record-header>.record-meta{grid-template-columns:repeat(2,minmax(0,1fr));max-width:none;width:100%}

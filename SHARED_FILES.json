@@ -1,5 +1,5 @@
 {
-  "sourceRevision": "fdb8de7926260e05df25a2dcfcab6840026925db",
+  "sourceRevision": "580e21188b97ec43e7ac23b040ba3d0c8a3139e7",
   "note": "Content hashes are authoritative; source working tree may contain the current uncommitted integration.",
   "files": {
     "spreadsheet-file.js": {
@@ -10,6 +10,11 @@
     "assessment-excel.js": {
       "source": "public/assessment-excel.js",
       "sha256": "0d6f4f3e1ae50dbed1e65ce826c7a81d73db79a22be460229ecd245cb53b2461",
+      "transform": null
+    },
+    "freedom-wheels-assessment.js": {
+      "source": "public/freedom-wheels-assessment.js",
+      "sha256": "28cb9b8a7eddd81e18edc1ada84c2e7fe16864f5149d082d4e01c0e05131a6a9",
       "transform": null
     },
     "assets/assessment-report.xlsx": {
@@ -29,7 +34,7 @@
     },
     "website-referral-pdf.js": {
       "source": "public/website-referral-pdf.js",
-      "sha256": "881f6c83cfe391fa6705a6d9c0bfb123f8e3e556ed3660b4e7e3ec0a43d0c1a3",
+      "sha256": "91c10c12e92eb9d43dbcf0b0f02df45023e3247109c15be74aa34b27a4bc7e95",
       "transform": null
     },
     "assets/pdfjs/pdf.min.mjs": {
@@ -59,17 +64,17 @@
     },
     "assessment-workspace.js": {
       "source": "public/assessment-workspace.js",
-      "sha256": "3ac8cf01ce6252338497dc5d15013cd5cfec56e243a6c51129a8d12729ac9a85",
+      "sha256": "3d9c4c4ac5e91783c9468763db4650eba8058c58b267d9ecffb6e05f2c8be8bd",
       "transform": null
     },
     "website-referral.js": {
       "source": "public/website-referral.js",
-      "sha256": "1ddfbb95025d55660e1b002ce869e99d1649c1a2086955248c3b993fdd620eb1",
+      "sha256": "beed5a69e41d8ef79e02c442e6a6e16475bbc9775d9bb7f2ebcc30195b5ee8d5",
       "transform": null
     },
     "assessment-word.js": {
       "source": "public/assessment-word.js",
-      "sha256": "fbceaf0ee0c90651159a2e4a21f0d5b7b5aeb96b98ad9d6c82e1bdbec0196dcb",
+      "sha256": "e686e8d9fa02d31008c40f400f1cfc514896e43aa312f7911d30cd9e69afef01",
       "transform": null
     },
     "credential-expiry.js": {
@@ -134,7 +139,7 @@
     },
     "address-lookup.js": {
       "source": "public/address-lookup.js",
-      "sha256": "3c69854a815096aafcd97530c81bf84b2006c8bcea7ab182ed67722fd47a2691",
+      "sha256": "4e5fdb8b109263b17ced38fa7669c1029532dd986f70f2cbfe5f6f2c259f0310",
       "transform": null
     },
     "service-regions.js": {
@@ -174,7 +179,7 @@
     },
     "client-address.js": {
       "source": "public/client-address.js",
-      "sha256": "268a9cdb3f1eadb96addad054cde138e3aa428130865a104fe072a22255d3ddb",
+      "sha256": "b78e0bc38fac540a4135f37c174561d1dadf18f6361882d918153bb6134bbde7",
       "transform": null
     },
     "contact-draft.js": {
@@ -209,22 +214,22 @@
     },
     "profile-details.js": {
       "source": "public/profile-details.js",
-      "sha256": "a778acdb6b113e63e50d9b07197e572325c02a1306ed2793b3433648cb341146",
+      "sha256": "d3aa6454354110e87fe6848019ee2109dfa394de2deb48ebc5374e16775a34df",
       "transform": null
     },
     "profile-details-model.js": {
       "source": "public/profile-details-model.js",
-      "sha256": "034d4395545aa3ad78dfa83a2c5a022c4ae38ff6c79f34117eb5247c7a839391",
+      "sha256": "2ca7ff3ce176aa8196c1f46bfe59b46bb30797aadd364ccb6e890ebfd8f83278",
       "transform": null
     },
     "project-details.js": {
       "source": "public/project-details.js",
-      "sha256": "d5b182865121959b6b962ec4a3fd6d4e3b358f65ba87e8e5e6a49f150831217d",
+      "sha256": "2422476b5ea602bbff8f02d7da08d87fa4cfb93e18c4efba3112a4ec59c385b7",
       "transform": null
     },
     "project-details-model.js": {
       "source": "public/project-details-model.js",
-      "sha256": "9ef030795a82d84cd5d4a13158bf11fd8f33d0bc9e6b123963988fcf4bd5fb49",
+      "sha256": "00fd124f65fea5e1cc4dd5323ee4fda77187b7ef84f570f5e1bcb03cf1565905",
       "transform": null
     },
     "project-history.js": {
@@ -239,7 +244,7 @@
     },
     "lifecycle-model.js": {
       "source": "public/lifecycle-model.js",
-      "sha256": "2ea269b9308105ec6d473a83947c737b0c2502f7e06e8751b066cce7291a230b",
+      "sha256": "bf569a15832ba4c86d81b9e46daf49bd6601ed4d75a6d25a89ef9b1055fb560b",
       "transform": null
     },
     "lifecycle-validation.js": {
@@ -249,7 +254,7 @@
     },
     "project-lifecycle.js": {
       "source": "public/project-lifecycle.js",
-      "sha256": "38bc0ad656e07561420d66729a158ed3be1f957b87b6ad0a2ef2a27ceb1f35eb",
+      "sha256": "c5264242719ac918aa373320adcbfff689986e33fdfa788e108824acbcd4eed3",
       "transform": null
     },
     "technician-returns.js": {
@@ -259,7 +264,7 @@
     },
     "finance-pack.js": {
       "source": "public/finance-pack.js",
-      "sha256": "a48d8b54e08c26ac3c67bd4a02a41e3eed689a85a762abc1ec7de95394739451",
+      "sha256": "c0d5b676bf638caa7d6e289a43b903b0340910508d96e939e75ae6373e8f7365",
       "transform": null
     },
     "technician-credentials.js": {
@@ -294,7 +299,7 @@
     },
     "app.js": {
       "source": "public/app.js",
-      "sha256": "37897ae018b83564addb7369cd9d31a5d2fec51e9680ac885132b7b467cf9271",
+      "sha256": "a3fa1cfa74d5821eb10a9162ebdebf3ef6ceec2b094e75c0058bedacf1ae78c4",
       "transform": null
     },
     "settings.js": {
@@ -314,7 +319,7 @@
     },
     "workflows.js": {
       "source": "public/workflows.js",
-      "sha256": "bea8969e133ec9e6e8b7d853db4d37700914b0dfbdeb992d293f14a562785ac1",
+      "sha256": "3cb5d6cc04a7b32feec030b64843fe1a11a8b298a8c79d24a7e458c82819b101",
       "transform": null
     },
     "operations.js": {
@@ -324,7 +329,7 @@
     },
     "client-details.js": {
       "source": "public/client-details.js",
-      "sha256": "166792f9e88fb4acab654e69d4e2488dab69910f4e7ba29e552851e939f8a12c",
+      "sha256": "f21d0b11354d580941d567d6e76cf65e0861a481e6784c18e61138c7c42501af",
       "transform": null
     },
     "local-login.js": {
@@ -344,17 +349,17 @@
     },
     "technician-location-model.js": {
       "source": "public/technician-location-model.js",
-      "sha256": "8fbb03e93a2b4e5fe835669bb62fd2b2fa0a7fc1d2114d9f271521895812e0e8",
+      "sha256": "aff4bccbd020f471fefe0de868b04b4f0b9bb9b604cf1e3aa48ed9aea0ba19f6",
       "transform": null
     },
     "project-care.js": {
       "source": "public/project-care.js",
-      "sha256": "2fdaa9de3b38a3b8ac0aa337bdf54295b9b72b204be78d94f58d95610ecd182b",
+      "sha256": "effe0298dde2b55d4b31fc97b070dcd1fe0249d598951c8fc31dbb79edd5152c",
       "transform": null
     },
     "styles.css": {
       "source": "public/styles.css",
-      "sha256": "1a7a094e90351ff99e094ff623cd1e549b37db19823ac525882d03b51619165a",
+      "sha256": "baa78fcf662a634d12a2a03f1dc09e4163d1270f909d53f8935e4ae5de08e52a",
       "transform": null
     },
     "boot.js": {
@@ -385,5 +390,5 @@
       "transform": "Replace boot entry with device adapter and PWA metadata; truthful device storage disclosure"
     }
   },
-  "shellHash": "0eb79e7a7c087518c226c73262247e43349353084b5b59fdb520abc505475bb9"
+  "shellHash": "78413a1c0b001135384f3fd69ffcb5914903c202ae70afd4be6322d78337133e"
 }

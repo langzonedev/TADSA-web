@@ -1,4 +1,4 @@
-import {rankTechnicians,projectMatchLocation} from './technician-location-model.js';
+import {rankTechnicians,projectMatchLocation,clientMatchLocation} from './technician-location-model.js';
 import {deviceTechnicianLocation} from './device-model.mjs';
 import {preserveGeocode} from './location-geocode.js';
 import {buildManagementReport} from './management-report.js';
@@ -6,7 +6,7 @@ import {installModelExtensions,dispatch,fail} from './device-model.mjs';
 import {businessSettings,updateBusiness} from './device-business.mjs';
 const areas=['western','southern','northern','eastern','adelaide-hills','metro','regional'];
 const eligible=p=>p?.roles.includes('Administrator')&&p.roles.every(r=>['Administrator','Technician'].includes(r));
-const location=(d,p,project)=>{const stored=d.workPlans[p.id]??{};return {projectId:p.id,version:p.version,address:stored.location||d.clients.find(c=>c.id===project(p).clientId)?.details?.workAddress||'',suburb:stored.suburb??'',postcode:stored.postcode??'',serviceArea:stored.serviceArea??'',geocode:preserveGeocode(undefined,stored.geocode,[stored.location||d.clients.find(c=>c.id===project(p).clientId)?.details?.workAddress||'',stored.suburb??'',stored.postcode??''])};};
+const location=(d,p,project)=>{const stored=d.workPlans[p.id]??{},address=stored.location||clientMatchLocation(d.clients.find(c=>c.id===project(p).clientId)?.details).address;return {projectId:p.id,version:p.version,address,suburb:stored.suburb??'',postcode:stored.postcode??'',serviceArea:stored.serviceArea??'',geocode:preserveGeocode(undefined,stored.geocode,[address,stored.suburb??'',stored.postcode??''])};};
 const monthAt=at=>{const v=Object.fromEntries(new Intl.DateTimeFormat('en-AU',{timeZone:'Australia/Adelaide',year:'numeric',month:'2-digit'}).formatToParts(new Date(at)).map(x=>[x.type,x.value]));return v.year+'-'+v.month;};
 installModelExtensions(ctx=>{
  const {d,parts,method,input,find,version,bump,project,ops,event,str}=ctx,[kind,id,sub]=parts;

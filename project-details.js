@@ -15,6 +15,8 @@ export async function renderProjectDetails(view,id,context={}){
   const programme=field(form,'Programme',d,'programme','text',[['','Not recorded'],['TAD','TAD'],['FW','Freedom Wheels (FW)']]);
   d.freedomWheels={...createFreedomWheelsDetails(),...d.freedomWheels};
   const bike=node('fieldset');bike.append(node('legend','Freedom Wheels bike details'));
+  const leg=field(bike,'Inside leg measurement (cm)',d.freedomWheels,'insideLegCm');
+  leg.inputMode='decimal';leg.maxLength=6;leg.pattern='[0-9]{1,3}([.][0-9]{1,2})?';leg.placeholder='e.g. 64.5';
   for(const [key,label] of [['bikeMake','Bike make'],['bikeSize','Bike size (include units)'],['bikeSerialNumber','Bike serial number'],['bikeSource','Bike supplied by'],['cycleType','Bike or trike'],['colour','Colour'],['pedalClips','Pedal clips'],['linkedPedals','Linked pedals'],['rearSteering','Rear steering'],['handlebars','Handlebars'],['backSupport','Back support'],['seat','Seat'],['notes','Bike specification notes']]){const input=field(bike,label,d.freedomWheels,key,key==='notes'?'textarea':'text');input.maxLength=key==='notes'?2000:200;}
   bike.append(node('p','Record the supplied bike specification. These details do not replace an assessment or approval.','field-help'));
   const retained=node('p','Bike details are retained when the programme changes. Clear individual fields only if they are incorrect.','field-help');bike.append(retained);form.append(bike);

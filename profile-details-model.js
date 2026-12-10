@@ -1,4 +1,7 @@
 import {preserveGeocode} from './location-geocode.js';
+export const participantNumberPattern='[0-9]( *[0-9]){8}';
+const participantNumber=new RegExp('^'+participantNumberPattern+'$');
+export const validParticipantNumber=value=>typeof value==='string'&&value.length<=30&&participantNumber.test(value);
 export function profileContactPhone(primary, contact = {}) {
  const preferred=contact.preferredPhone&&contact[contact.preferredPhone+'Phone'];
  return {number:preferred||primary||contact.mobilePhone||contact.homePhone||contact.workPhone||'',preferredChannel:preferred?contact.preferredPhone:''};
@@ -57,7 +60,7 @@ export function referralClientProfile(client, requestId){
  if(!client||typeof client!=='object'||Array.isArray(client)||Object.keys(client).some(key=>!allowed.includes(key))||
     ['name','phone','email'].some(key=>typeof client[key]!=='string'||/[\u0000-\u001f\u007f]/.test(client[key]))||
     typeof client.allowDuplicate!=='boolean')throw Error('Check the reviewed new client details.');
- if(Object.hasOwn(client,'ndisNumber')&&(typeof client.ndisNumber!=='string'||!/^[0-9 ]{3,30}$/.test(client.ndisNumber)||!/[0-9]{3}/.test(client.ndisNumber.replace(/ /g,''))))throw Error('Check the client NDIS participant number.');
+ if(Object.hasOwn(client,'ndisNumber')&&!validParticipantNumber(client.ndisNumber))throw Error('Enter a nine-digit client NDIS participant number.');
  const details=createProfileDetails();
  for(const key of optional)if(Object.hasOwn(client,key))details.contact[key]=client[key];
  if(!optional.some(key=>details.contact[key]!==''))return null;

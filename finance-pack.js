@@ -1,7 +1,7 @@
 import {showMail} from './mail-draft.js';
 import {node,action,field,notice,request,downloadProjectFile} from './project-care.js';
 import {residentialAddressText} from './client-address.js';
-import {awaitingAssessmentReport,hasMemberCosts,lifecycleGate,lifecycleCostLabels,missingQuoteScopeMessage,quoteRevisionScope} from './lifecycle-model.js';
+import {awaitingAssessmentReport,hasMemberCosts,lifecycleGate,lifecycleCostLabels,missingQuoteProgrammeMessage,missingQuoteScopeMessage,quoteRevisionProgramme,quoteRevisionScope} from './lifecycle-model.js';
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=c=>new Intl.NumberFormat('en-AU',{style:'currency',currency:'AUD'}).format((c??0)/100);
 export function storedZip(files){
@@ -29,11 +29,12 @@ export function workflowNotice(current){
  return record('Workflow stage',(current.effectiveStage??s.stage).replaceAll('_',' '))+record('Work position',position)+(s.cancellation?record('CANCELLED — do not commence work',s.cancellation.reason):'')+(s.revisionRequested?record('QUOTE REVISION REQUIRED — previous approvals do not authorise work',s.revisionRequested.reason):'')+(s.closed?record('CLOSED',s.closed.reason):'');
 }
 let documentLogo;
-function printableDocumentBrand(business={},logo=''){
+function printableDocumentBrand(business={},logo='',useIssuerTitle=false){
  const image=/^data:image\/png;base64,[a-z0-9+/]+={0,2}$/i.test(logo)
   ?`<img src="${logo}" width="468" height="90" alt="TADSA">`:'';
- const issuer=[business.issuerName,business.address,business.contact].filter(value=>typeof value==='string'&&value.trim());
- return image+'<strong>TADSA · Technology for Ageing &amp; Disability SA</strong>'+
+ const title=useIssuerTitle&&business.issuerName?escape(business.issuerName):'TADSA · Technology for Ageing &amp; Disability SA';
+ const issuer=[useIssuerTitle?'':business.issuerName,business.address,business.contact].filter(value=>typeof value==='string'&&value.trim());
+ return image+'<strong>'+title+'</strong>'+
   (issuer.length?`<div class="issuer">${issuer.map(value=>`<div>${escape(value)}</div>`).join('')}</div>`:'');
 }
 export function readDocumentLogo(){
@@ -48,7 +49,7 @@ export function readDocumentLogo(){
  return documentLogo;
 }
 function htmlDocument(title,body,brand){
- const letterhead=printableDocumentBrand(brand?.business,brand?.logo);
+ const letterhead=printableDocumentBrand(brand?.business,brand?.logo,brand?.useIssuerTitle);
  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escape(title)}</title><style>
  body{font:16px/1.5 Arial,sans-serif;color:#17213a;max-width:850px;margin:32px auto;padding:0 24px;overflow-wrap:anywhere}
  header,.acceptance-letterhead{border-bottom:3px solid #748f47;padding-bottom:12px}header img,.acceptance-letterhead img{display:block;width:min(100%,290px);height:auto;margin-bottom:8px;filter:brightness(0)}
@@ -57,6 +58,10 @@ function htmlDocument(title,body,brand){
  .request-context{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:8px 20px;margin:0}
  .request-context>div{border-left:2px solid #a9b0bf;padding:0 8px}.request-context dt{font-weight:700}.request-context dd{margin:0;white-space:pre-line}
  pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}.customer-acceptance{border-top:1px solid #aaa;margin-top:28px;padding-top:18px}
+ .quote-service h2,.quote-service h3{margin-bottom:.25em}.quote-service p{margin:.4em 0}.quote-service .scope{white-space:pre-line}
+ .quote-service .signature-row{display:flex;align-items:end;gap:1.5em}.quote-service .write-in{display:flex;align-items:end;gap:.5em;flex:1;padding-top:1em}
+ .quote-service .write-in::after{content:"";border-bottom:1px solid currentColor;min-width:2em;flex:1}
+ .quote-service .short{flex:.55}.quote-service .quote-appendix{border-top:1px solid #aaa;margin-top:2em;padding-top:1em}
  @media print{
   @page{size:A4;margin:16mm}
   body{margin:0;padding:0;max-width:none;font-size:11pt;line-height:1.35}
@@ -67,6 +72,7 @@ function htmlDocument(title,body,brand){
   body:has(.customer-acceptance) p{margin:3px 0}
   body:has(.customer-acceptance) .request-context{grid-template-columns:repeat(3,minmax(0,1fr))}
   .customer-acceptance{break-before:page;margin:0;padding:0;border:0}
+  .quote-service .quote-appendix{break-before:page;border:0;margin:0;padding:0}
  }
  </style></head><body><header>${letterhead}<h1>${escape(title)}</h1></header>${body}</body></html>`;
 }
@@ -97,6 +103,7 @@ export function assertCurrentClientQuote(current){
  if(current.quotePolicyRequired&&!quote.pricing)throw Error('Prepare a reviewed quote revision with recorded product manager approval before sending or downloading it for the client. Historical quotes remain in the project record.');
  const scope=quoteRevisionScope(current,quote);
  if(!scope)throw Error(missingQuoteScopeMessage);
+ if(!quoteRevisionProgramme(current,quote))throw Error(missingQuoteProgrammeMessage);
  return scope===quote.workDescription?quote:{...quote,workDescription:scope};
 }
 export function clientQuoteUnavailableReason(current){
@@ -110,7 +117,13 @@ export function clientQuoteDraft(project,current,recipient){
  const quote=assertCurrentClientQuote(current),email=String(recipient??'').trim();
  if(email.length>254||!/^[^\s@<>,;?&#]+@[^\s@<>,;?&#]+\.[^\s@<>,;?&#]+$/.test(email))throw Error('Enter one valid client email address first.');
  const subject=`TADSA ${project.reference} — quote revision ${quote.version}`;
- const body=['Hello,','Please find your TADSA quote attached.',quote.workDescription,quote.notes,'Quoted total: '+money(quote.totalCents)+' AUD.','Please reply if you would like to go ahead or have any questions.','Kind regards,\nTADSA'].filter(Boolean).join('\n\n');
+ const body=['Hello,',`Re project reference ${project.reference} — quote revision ${quote.version}`,
+  'Please find attached our quotation as requested.','Work requested: '+quote.workDescription,quote.notes,
+  'Quoted total: '+money(quote.totalCents)+' AUD.',
+  'If you would like to proceed, please reply with the approval details requested in the quotation or complete and return its acceptance section.',
+  'If you have any questions or would like to discuss the proposed work, please get in touch.',
+  'Kind regards,\nProject Manager\n'+quoteOffice.name+'\n'+quoteOffice.street+'\n'+quoteOffice.post+'\nPhone '+quoteOffice.phone+'\nwww.tadsa.org.au\nNDIA provider number 93543924'
+ ].filter(Boolean).join('\n\n');
  return {subject,body,href:`mailto:${encodeURIComponent(email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`};
 }
 export function quoteValidUntil(at){
@@ -118,19 +131,47 @@ export function quoteValidUntil(at){
  const parsed=new Date(date+'T00:00:00.000Z');if(!Number.isFinite(parsed.getTime())||parsed.toISOString().slice(0,10)!==date)return '';
  parsed.setUTCDate(parsed.getUTCDate()+30);return parsed.toISOString().slice(0,10);
 }
+const quoteOffice={
+ name:'Technology for Ageing and Disability (SA) Inc',street:'31 Blacks Rd, Gilles Plains SA 5086',
+ post:'PO Box 1096, Gilles Plains SA 5086',phone:'8261 2922',abn:'90797478904',email:'pm@tadsa.org.au'
+};
+function quoteAcceptance(){
+ return `<section class="quote-approval"><h2>Accepting this quotation</h2>
+ <h3>Reply by email</h3>
+ <p>Reply to <a href="mailto:${quoteOffice.email}">${quoteOffice.email}</a> with the authorised approver’s name, the name and email address of the person or organisation to invoice, and any applicable purchase order, service agreement or service booking number.</p>
+ <h3>Complete and return this form</h3>
+ <p>Post the completed acceptance to ${quoteOffice.name}, ${quoteOffice.post}.</p>
+ <h3>Quotation Acceptance</h3>
+ <p>I accept the work and amount in this quotation.</p>
+ <p class="signature-row"><span class="write-in">Client or authorised representative name:</span></p>
+ <p class="signature-row"><span class="write-in">Signature:</span><span class="write-in short">Date:</span></p></section>`;
+}
+function freedomWheelsQuoteTerms(reference,version){
+ return `<section class="quote-appendix"><h2>Freedom Wheels warranty and standards</h2>
+ <p>Quotation ${escape(reference)} / revision ${escape(version)}</p>
+ <h3>Warranty</h3><p>Freedom Wheels bikes and trikes come with a five-year warranty on the frame and a six-month warranty on parts.</p>
+ <h3>Australian bicycle standards</h3>
+ <p>The Australian mandatory standard for pedal bicycles draws on AS/NZS 1927:1998. It excludes one-of-a-kind bicycles constructed for an individual customer. The requirements that apply depend on the cycle supplied.</p>
+ <p>Therapeutic supports are selected for the individual rider at their Freedom Wheels trial. Please contact TADSA if you would like the specifications for the cycle and supports in this quotation.</p>
+ <p><a href="https://www.productsafety.gov.au/business/search-mandatory-standards/bicycles-mandatory-standard">ACCC Product Safety Australia — Bicycles mandatory standard</a></p></section>`;
+}
 export function clientQuoteDocument(project,current,client,business={},_plan={},_payer=null,logo=''){
- const quote=assertCurrentClientQuote(current);
- const quoteDate=quote.at?.slice(0,10),expires=quoteValidUntil(quote.at);
- const name=client?.person?.name||project.clientName;
- const facts=(business.abn?record('ABN',business.abn):'')+
-  (name?record('Prepared for',name):'')+
-  (quoteDate?record('Quote date',quoteDate):'')+(expires?record('Valid until',expires):'');
- const description='<h2>Description of work</h2><p style="white-space:pre-line">'+escape(quote.workDescription)+'</p>'+
-  (quote.notes?'<p style="white-space:pre-line">'+escape(quote.notes)+'</p>':'');
- const acceptance='<section class="quote-approval"><h2>Acceptance</h2><p>I accept this quote. I acknowledge that modifications made by TADSA to my equipment may affect the product warranty.</p>'+
-  '<p>Name: __________________________________________</p><p>Signature: __________________________________ Date: __________________</p></section>';
- return htmlDocument('Quote — '+project.reference+' / revision '+quote.version,facts+description+
-  record('Quoted total',money(quote.totalCents)+' AUD')+acceptance,{business,logo});
+ const quote=assertCurrentClientQuote(current),quoteDate=quote.at?.slice(0,10),expires=quoteValidUntil(quote.at);
+ const programme=quoteRevisionProgramme(current,quote);
+ const title='Quotation — '+project.reference+' / revision '+quote.version;
+ const issuer={issuerName:business.issuerName||quoteOffice.name,address:business.address||quoteOffice.street,contact:business.contact||'Phone '+quoteOffice.phone};
+ const abn=business.abn||(!business.issuerName?quoteOffice.abn:'');
+ const name=client?.person?.name||project.clientName,address=residentialAddressText(client?.details);
+ const facts='<h2>Service Agreement</h2>'+(abn?record('ABN',abn):'')+(quoteDate?record('Quotation date',quoteDate):'')+
+  (name?record('Client name',name):'')+(address?record('Client address',address):'');
+ const description='<h2>Service summary</h2><p class="scope">'+escape(quote.workDescription)+'</p>'+
+  (quote.notes?'<p class="scope">'+escape(quote.notes)+'</p>':'')+record('Quoted total',money(quote.totalCents)+' AUD');
+ const tax=business.gstConfirmed===true&&business.gstMode==='not-registered'?'<p>No GST is charged.</p>':'';
+ const terms='<h2>Terms and conditions</h2><p>This quotation is valid for 30 days from its date of issue.</p>'+
+  (expires?record('Valid until',expires):'')+'<p>Modifications made by TADSA to your equipment may affect the product warranty.</p>';
+ const feedback='<h2>Incidents and complaints</h2><p>Clients, NDIS participants, family members, carers and representatives can raise concerns or give TADSA feedback at any time. TADSA reports incidents to the NDIS Quality and Safeguards Commission when required.</p>';
+ return htmlDocument(title,'<main class="quote-service">'+facts+description+tax+terms+quoteAcceptance()+feedback+
+  (programme==='FW'?freedomWheelsQuoteTerms(project.reference,quote.version):'')+'</main>',{business:issuer,logo,useIssuerTitle:true});
 }
 function savedCostReturn(current,revision){
  const returns=current.state?.costReturns??[];
@@ -199,7 +240,7 @@ export function projectCoverDocument(project,current,client,details={}){
  return htmlDocument('Enquiry / project cover sheet — '+project.reference,
  '<p><strong>DRAFT · Fictional development data · Internal saved-record summary</strong></p><p>This cover sheet is not approval or authorisation to commence work.</p>'+record('Project',project.title)+record('Project number',project.reference)+record('Client',person.name||project.clientName)+record('Client email',person.email)+record('Client phone',person.phone)+record('Residential address',residential)+record('TADSA work address',intake.sameAsResidential?residential:intake.workAddress)+record('Preferred contact',intake.preferredContact==='representative'?(representative?.name||'Representative no longer linked — review required'):'Client')+record('Preferred contact email',preferred?.email)+record('Preferred contact phone',preferred?.phone)+record('Contact needs',intake.contactNeeds)+record('Work requested',project.summary)+record('Project status',project.status)+record('Target date',project.dueDate)+record('Programme',details.programme==='FW'?'Freedom Wheels (FW)':details.programme)+record('Enquiry source',details.enquirySource)+record('Next follow-up',details.followUpOn)+record('Technical team',(project.relationships??[]).filter(r=>r.role==='Technician').map(r=>r.name).join(', '))+workflowNotice(current));
 }
-function freedomWheelsRequestDetails(details){if(details.programme!=='FW')return '';const specs=details.freedomWheels??{};const labels={cycleType:'Bike / trike',bikeMake:'Make',bikeSize:'Size',colour:'Colour',pedalClips:'Pedal clips',linkedPedals:'Linked pedals',rearSteering:'Rear steering',handlebars:'Handlebars',backSupport:'Back support',seat:'Seat',bikeSerialNumber:'Serial number',bikeSource:'Source',notes:'Fitting / build notes'};const rows=Object.entries(labels).filter(([key])=>specs[key]).map(([key,label])=>record(label,specs[key])).join('');return rows?'<h2>Freedom Wheels fitting details</h2>'+rows+'<p>Confirm the assessment and approved specification before ordering or building. These recorded details do not replace safety review or authorisation.</p>':'';}
+function freedomWheelsRequestDetails(details){if(details.programme!=='FW')return '';const specs=details.freedomWheels??{};const labels={insideLegCm:'Inside leg measurement (cm)',cycleType:'Bike / trike',bikeMake:'Make',bikeSize:'Size',colour:'Colour',pedalClips:'Pedal clips',linkedPedals:'Linked pedals',rearSteering:'Rear steering',handlebars:'Handlebars',backSupport:'Back support',seat:'Seat',bikeSerialNumber:'Serial number',bikeSource:'Source',notes:'Fitting / build notes'};const rows=Object.entries(labels).filter(([key])=>specs[key]).map(([key,label])=>record(label,specs[key])).join('');return rows?'<h2>Freedom Wheels fitting details</h2>'+rows+'<p>Confirm the assessment and approved specification before ordering or building. These recorded details do not replace safety review or authorisation.</p>':'';}
 function requestContext(project,client,details){
  const person=client.person??{},intake=client.details??{},address=residentialAddressText(intake),representative=client.contacts?.find(c=>c.personId===intake.representativePersonId),preferred=intake.preferredContact==='representative'?representative:person;
  const facts=entries=>'<dl class="request-context">'+entries.map(([label,value])=>`<div><dt>${escape(label)}</dt><dd>${escape(value||'Not recorded')}</dd></div>`).join('')+'</dl>';

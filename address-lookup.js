@@ -113,7 +113,7 @@ export async function lookupAddress(text,signal,locality={}){
 export function attachAddressLookup(input,{draft,fields,geoField}={}){
  // Normalise operator edits before the form records its draft or binds coordinates.
  // Reading an old address or editing unrelated fields does not rewrite saved text.
- if(geoField)for(const key of fields.keys){
+ if(geoField)for(const key of [fields.suburb,fields.state].filter(Boolean)){
   const control=fields.elements?.[key]??(key===fields.street?input:null);
   if(!control||control.tagName==='SELECT')continue;
   control.addEventListener('input',event=>{

@@ -3,6 +3,7 @@ import {node,action,field,editor,link,notice,request,downloadProjectFile} from '
 import {assessmentRequestDocument,assertStableDocumentSnapshot} from './finance-pack.js';
 import {assessmentWordFile,requestParagraphs} from './assessment-word.js';
 import {assessmentExcelFile} from './assessment-excel.js';
+import {freedomWheelsPeople,freedomWheelsAssessmentFile} from './freedom-wheels-assessment.js';
 import {projectMatchLocation} from './technician-location-model.js';
 import {referralAssessmentInstructions} from './website-referral.js';
 import {residentialAddressText} from './client-address.js';
@@ -12,9 +13,14 @@ const singleEmail=value=>typeof value==='string'&&value.length<=254&&/^[^\s@<>,;
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Australia/Adelaide'}).format(new Date());
 const held=current=>current.workGate?.reasons?.some(reason=>/hold|stop/i.test(reason));
 
-async function readContext(id){
+async function readContext(id,includeFitting=false){
  const project=await request('projects/'+id);
- return Promise.all([project,request('projects/'+id+'/lifecycle'),request('clients/'+project.clientId),request('projects/'+id+'/admin-details'),request('projects/'+id+'/location'),request('business-settings')]);
+ const context=await Promise.all([project,request('projects/'+id+'/lifecycle'),request('clients/'+project.clientId),request('projects/'+id+'/admin-details'),request('projects/'+id+'/location'),request('business-settings')]);
+ if(includeFitting){
+  if(context[3].programme!=='FW')throw Error('The project programme changed. Reopen the assessment and review the report form.');
+  context.push(await freedomWheelsPeople(project,context[2],request));
+ }
+ return context;
 }
 function documentContent(context,instructions){
  const [project,current,client,details,location,business]=context;
@@ -34,19 +40,21 @@ function previewRows(panel,rows,close){
  panel.append(action('Back to assessment',close));panel.hidden=false;back.focus();
 }
 
-function renderPreparation(parent,project,current,admin,templates){
+function renderPreparation(parent,project,current,admin,templates,files){
  const path='projects/'+project.id,pack=current.state.assessmentPack;
  const latest=templates.items[0];
+ const isFW=admin.programme==='FW',savedReport=files.items.find(file=>file.id===pack?.reportFileId);
  const initial={version:current.version,instructions:admin.assessmentInstructions||pack?.instructions||referralAssessmentInstructions(admin.websiteReferral?.answers)||defaultInstructions,
-  reportTemplateRevision:String(latest&&pack?.reportTemplateRevision?latest.revision:0)};
+  reportTemplateRevision:latest&&pack?.reportTemplateRevision?String(latest.revision):isFW&&!savedReport?.name.toLowerCase().endsWith('.xlsx')?'fw':'0'};
  const preview=node('article',null,'panel assessment-preview');preview.hidden=true;
  let previewContext;
  editor(parent,'assessment-pack/'+project.id,initial,'Prepare the assessment documents',(form,d)=>{
   const instructions=field(form,'Instructions to the technical member',d,'instructions','textarea');instructions.required=true;instructions.maxLength=2000;
   const choices=[['0','CRM Excel report · filled in with this client and project']];
+  if(isFW)choices.unshift(['fw','Freedom Wheels clinic assessment · editable Word form']);
   if(latest)choices.push([String(latest.revision),latest.name+' · TADSA blank, revision '+latest.revision]);
   field(form,'Report form to send',d,'reportTemplateRevision','text',choices);
-  form.append(node('p',latest?'The CRM Excel report fills in the project details. Choosing TADSA’s own blank keeps the uploaded file as supplied.':'The CRM provides an editable Excel report with the client and project already filled in.','field-help'));
+  form.append(node('p',(isFW?'The Freedom Wheels form includes the clinic details and bike or trike fitting options. ':'')+'The Excel report includes the work and estimate sections.'+(latest?' TADSA’s uploaded blank is supplied as saved.':''),'field-help'));
   if(admin.documentFolderUrl){const a=node('a','Open project SharePoint folder');a.href=admin.documentFolderUrl;a.target='_blank';a.rel='noopener noreferrer';form.append(a);}
   const message=node('div');const view=action('Preview assessment request',async()=>{
    try{if(!instructions.reportValidity())return;const before=await readContext(project.id);const content=documentContent(before,d.instructions);assertStableDocumentSnapshot(before,before);previewContext=before;
@@ -55,13 +63,14 @@ function renderPreparation(parent,project,current,admin,templates){
   });
   form.append(view,message,preview);
  },path+'/assessment-pack','POST',async d=>{
-  const before=await readContext(project.id),{requestRows,reportDetails}=documentContent(before,d.instructions);
-  if(previewContext&&JSON.stringify(previewContext)!==JSON.stringify(before))throw Error('Project or client details changed since the preview. Preview the assessment request again before saving.');
+  const fitting=d.reportTemplateRevision==='fw',before=await readContext(project.id,fitting),{requestRows,reportDetails}=documentContent(before,d.instructions);
+  if(previewContext&&JSON.stringify(previewContext)!==JSON.stringify(before.slice(0,6)))throw Error('Project or client details changed since the preview. Preview the assessment request again before saving.');
   const reference=String(project.reference).replace(/[^a-zA-Z\d_-]/g,'_');
-  const reportTemplateRevision=Number(d.reportTemplateRevision);
+  const reportTemplateRevision=fitting?0:Number(d.reportTemplateRevision);
   const [requestFile,reportFile]=await Promise.all([assessmentWordFile(reference+'-assessment-request.docx',requestRows),
-   reportTemplateRevision===0?assessmentExcelFile(reference+'-assessment-report.xlsx',reportDetails):null]);
-  assertStableDocumentSnapshot(before,await readContext(project.id));
+   fitting?freedomWheelsAssessmentFile(reference+'-freedom-wheels-assessment.docx',before[0],before[2],before[3].freedomWheels??{},before[6]):
+    reportTemplateRevision===0?assessmentExcelFile(reference+'-assessment-report.xlsx',reportDetails):null]);
+  assertStableDocumentSnapshot(before,await readContext(project.id,fitting));
   return {requestId:d.requestId,version:d.version,instructions:d.instructions,reportTemplateRevision,requestFile,reportFile};
  },{saveLabel:'Save assessment documents to Project files',async reviewConflict(){
   const latest=await request(path+'/lifecycle');
@@ -113,7 +122,7 @@ function renderDispatch(parent,project,current,client,files,options){
  if(options.openFiles)bar.append(action('Open Project files',options.openProjectFiles||options.openFiles));
  if(!held(current))bar.append(action('Review or amend instructions',()=>parent.querySelector('textarea[aria-label="Instructions to the technical member"]')?.focus()));
  box.append(node('p','Download the saved request and report form and attach both to the technician’s email. Save any revised instructions before sending.'),bar,feedback);
- if(pack.reportTemplateRevision===0&&reportFile.name.toLowerCase().endsWith('.docx')&&!held(current))box.append(node('p','This saved pack has the earlier Word report. Saving a new pack creates an Excel report and requires a new send confirmation.','field-help'));
+ if(pack.reportTemplateRevision===0&&reportFile.name.toLowerCase().endsWith('.docx')&&!reportFile.name.toLowerCase().endsWith('-freedom-wheels-assessment.docx')&&!held(current))box.append(node('p','This saved pack has the earlier Word report. Saving a new pack creates the selected report and requires a new send confirmation.','field-help'));
  if(state.assessmentDispatch)box.append(node('p','Assessment request recorded as sent to '+state.assessmentDispatch.technicianName+' on '+state.assessmentDispatch.sentOn+'.'));
  if(held(current))return;
  const team=project.relationships.filter(r=>r.role==='Technician'&&r.type==='person');
@@ -172,6 +181,6 @@ export async function renderAssessmentWorkspace(parent,project,current,options={
   const [client,admin,templates,files]=await Promise.all([request('clients/'+project.clientId),options.adminDetails??request('projects/'+project.id+'/admin-details'),request('assessment-templates'),request('projects/'+project.id+'/attachments')]);
   if(held(current))slot.append(notice('Resume the assessment before preparing documents or recording dispatch.'));
   renderDispatch(slot,project,current,client,files,options);
-  if(!held(current))renderPreparation(slot,project,current,admin,templates);
+  if(!held(current))renderPreparation(slot,project,current,admin,templates,files);
  }catch(e){slot.append(notice('The assessment documents could not be loaded. '+e.message,true));}
 }

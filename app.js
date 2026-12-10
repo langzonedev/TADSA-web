@@ -10,7 +10,7 @@ import {auditReferenceIds,auditAction,auditChanges,formatValue as displayValue} 
 import {renderProfileDetails} from './profile-details.js';
 import {recordDirectoryStatus,DIRECTORY_STATUSES} from './profile-details-model.js';
 import {renderProjectDetails,renderProjectCoordinator,renderProjectFeedback} from './project-details.js';
-import {intakeChannelLabels} from './website-referral.js';
+import {intakeChannelLabels,referralPreferredContact} from './website-referral.js';
 import {needsManualReferrerReview,referrerIdentity} from './website-referral-matches.js';
 import {renderAccounts} from './accounts.js';
 import {renderReports} from './reports.js';
@@ -482,7 +482,8 @@ async function project(view, id) {
   const channel=adminDetails.intakeChannel||(adminDetails.websiteReferral?'website':'');
   if(channel){
     const source=[intakeChannelLabels[channel],adminDetails.websiteReferral?.receivedOn&&date(adminDetails.websiteReferral.receivedOn)].filter(Boolean).join(' · ');
-    brief.append(details([['Enquiry received via',source]]));
+    const preferred=referralPreferredContact(adminDetails.websiteReferral?.answers);
+    brief.append(details([['Enquiry received via',source],...(preferred?[['Who to contact about this enquiry',preferred]]:[])]));
   }
   const payerNames=new Map([[`client:${p.clientId}`,p.clientName]]);if(projectOperations.fundingContributors.length){const kinds={person:'people',organisation:'organisations',client:'clients'},contributors=projectOperations.fundingContributors.filter(c=>!payerNames.has(c.type+':'+c.id));const selected=await Promise.allSettled(contributors.map(c=>api('selections/'+kinds[c.type]+'/'+encodeURIComponent(c.id))));selected.forEach((result,i)=>{if(result.status==='fulfilled'&&result.value.item?.name)payerNames.set(contributors[i].type+':'+contributors[i].id,result.value.item.name);});}
   const facts=el('div',undefined,'project-facts');const client=el('div');client.append(link('CLIENT',`client/${p.clientId}`,'summary-heading-link'),link(p.clientName,`client/${p.clientId}`));facts.append(client);
@@ -503,7 +504,7 @@ async function project(view, id) {
     const original=editPane.querySelector('.website-referral-readback');
     if(original){original.open=true;original.querySelector('summary')?.focus();}
   },'text-button'));
-  const context=el('details',undefined,'project-context-details');context.append(el('summary','More project information'),details([['Programme',adminDetails.programme||'Not recorded'],['Coordinator',adminOptions.coordinators.find(a=>a.id===adminDetails.coordinatorAccountId)?.displayName||(adminDetails.coordinatorAccountId?'Previously assigned account':'Not assigned')],['Skills needed',p.coordination?.requiredSkills?.join(', ')||'Not specified'],...(p.status==='closed'?[]:[['Target date',date(p.dueDate)]]),['Work location',[projectLocation.address,projectLocation.suburb,projectLocation.postcode].filter(Boolean).join(', ')||'Not recorded']]));brief.append(context);if(adminDetails.documentFolderUrl){const folder=el('a','Open project document folder','text-button');folder.href=adminDetails.documentFolderUrl;folder.target='_blank';folder.rel='noopener noreferrer';brief.append(folder);}
+  const context=el('details',undefined,'project-context-details');context.append(el('summary','More project information'),details([['Coordinator',adminOptions.coordinators.find(a=>a.id===adminDetails.coordinatorAccountId)?.displayName||(adminDetails.coordinatorAccountId?'Previously assigned account':'Not assigned')],['Skills needed',p.coordination?.requiredSkills?.join(', ')||'Not specified'],...(p.status==='closed'?[]:[['Target date',date(p.dueDate)]]),['Work location',[projectLocation.address,projectLocation.suburb,projectLocation.postcode].filter(Boolean).join(', ')||'Not recorded']]));brief.append(context);if(adminDetails.documentFolderUrl){const folder=el('a','Open project document folder','text-button');folder.href=adminDetails.documentFolderUrl;folder.target='_blank';folder.rel='noopener noreferrer';brief.append(folder);}
   const quickActions=el('div',undefined,'project-overview-links');quickActions.append(button('Edit contacts & referrer',()=>navigate('Contacts'),'primary'),link('Edit team','coordination/'+id+'/team','text-button'),link('Edit funding','coordination/'+id+'/funding','text-button'),button('Edit project details',async()=>{editMode=true;await navigate('Edit details');content.querySelector('[name=summary]')?.focus();},'text-button'),button('Print project summary',()=>printProjectSummary(p,projectOperations,lifecycle),'text-button'));brief.append(quickActions);brief.classList.add('project-home-brief');
   const finance=panel('Finance status');finance.classList.add('project-finance-summary');
   const money=value=>new Intl.NumberFormat('en-AU',{style:'currency',currency:'AUD'}).format(value/100),fullDate=value=>value?new Intl.DateTimeFormat('en-AU',{timeZone:'Australia/Adelaide',day:'numeric',month:'short',year:'numeric'}).format(new Date(value.includes('T')?value:value+'T12:00:00Z')):'Not recorded';
@@ -640,6 +641,7 @@ async function project(view, id) {
     const recordStatus=registerStatus({status:p.status,onHold:projectOperations.onHold||projectOperations.clientStopped,cancelled:Boolean(state?.cancellation||p.cancelled)});
     const headerFacts=[
       ['Status',recordStatus,'Project status'],
+      ['Programme',adminDetails.programme||'Not recorded','Edit details'],
       ['Workflow status',projectLifecycleStatus(state,{projectStatus:p.status,programme:lifecycle.programme}),'Task'],
       ...(p.status==='closed'||p.cancelled||state?.cancellation?[]:[['Review date',fullDate(adminDetails.followUpOn),'Edit details']]),
       ['Latest quote',quote?money(quote.totalCents)+' · '+(quoteIssued?'Sent '+fullDate(quoteIssued.data.sentOn):'Not recorded as sent'):'Not recorded','Print documents']

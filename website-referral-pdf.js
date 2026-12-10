@@ -4,6 +4,7 @@ import {isReferralChoice,readReferralRows,referralIdentityField,referralLabelKin
 // module and worker are self-hosted so that the device workspace works offline.
 const maxFileBytes=10*1024*1024,maxPages=20,maxText=100000,maxItems=25000;
 const unclear='The PDF layout could not be matched to one website enquiry. Paste the original website email instead.';
+const formTitle=/^technical assistance (?:project enquiry|request) form$/i;
 
 function pageLines(items,viewport,pageNo,pageCount){
   const positions=items.filter(item=>item.str?.trim()).map(item=>{
@@ -38,7 +39,7 @@ function pageLines(items,viewport,pageNo,pageCount){
   if(!footer)return lines;
   return lines.map(line=>({...line,cells:line.cells.filter(c=>{
     if(Math.abs(line.y-footer.y)>Math.max(18,c.height*2))return true;
-    return !(isPageNumber(c.text)||/^(?:technical assistance project enquiry(?: form)?|form)$/i.test(c.text)||
+    return !(isPageNumber(c.text)||formTitle.test(c.text)||/^(?:technical assistance project enquiry|form)$/i.test(c.text)||
       (line===footer&&(/^(?:https?:\/\/|\d{1,4}[-/.]\d{1,2}[-/.]\d{2,4}$)/i.test(c.text))));
   })})).filter(line=>line.cells.length);
 }
@@ -165,7 +166,7 @@ function readingRotation(items){
 }
 
 function printedBody(lines,height){
-  const title=lines.findIndex(line=>line.y<height*.3&&line.cells.some(cell=>/^technical assistance project enquiry form$/i.test(cell.text)));
+  const title=lines.findIndex(line=>line.y<height*.3&&line.cells.some(cell=>formTitle.test(cell.text)));
   const prefix=lines.slice(0,Math.max(title,0));
   if(prefix.some(line=>line.cells.some(cell=>/^ABN\b/i.test(cell.text)))){
     // In the office letterhead a generic "Email" belongs to the organisation.
@@ -175,7 +176,7 @@ function printedBody(lines,height){
     lines=lines.slice(firstField<0?title:firstField);
   }
   return lines.map(line=>({...line,cells:line.cells.filter(cell=>{
-    if(line.y<height*.3&&/^technical assistance project enquiry form$/i.test(cell.text))return false;
+    if(line.y<height*.3&&formTitle.test(cell.text))return false;
     return !(line.y<height*.045&&/^\d{1,4}[/.-]\d{1,2}[/.-]\d{2,4},?\s+\d{1,2}:\d{2}(?:\s*[AP]M)?$/i.test(cell.text));
   })})).filter(line=>line.cells.length);
 }

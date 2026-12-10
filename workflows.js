@@ -1,5 +1,5 @@
 import {rankTechnicians,clientMatchLocation,workRegion,technicianMatchesFilters} from './technician-location-model.js';
-import {MEMBERSHIP_STATUSES,MAILING_COHORTS,matchingPersonRoles} from './profile-details-model.js';
+import {MEMBERSHIP_STATUSES,MAILING_COHORTS,matchingPersonRoles,participantNumberPattern} from './profile-details-model.js';
 import {registerDraftSource,trackDraftForm,refreshDraftReview,baselineDraft,draftChanged} from './draft-review.js';
 import {organisationRoleSuggestions} from './organisation-model.js';
 import {reconcileContactDraft} from './contact-draft.js';
@@ -7,7 +7,7 @@ import {attachAddressLookup,renderTravelComparison} from './address-lookup.js';
 import {AUSTRALIAN_STATES} from './client-address.js';
 import {reviewDay} from './project-details-model.js';
 import {createRecordPicker,selectionLabel} from './record-picker.js';
-import {intakeChannelLabels,readReferralHtml,readReferralText,referralRows,referralNdisNumber,referralFundingNotes,reviewableClientDetails,websiteResidence,resolveReferralMapping,validateWebsiteReferral} from './website-referral.js';
+import {intakeChannelLabels,readReferralHtml,readReferralText,referralRows,suppliedNdisNumber,referralFundingNotes,referralPreferredContact,reviewableClientDetails,websiteResidence,resolveReferralMapping,validateWebsiteReferral} from './website-referral.js';
 import {compareReferralIdentity,referralContactNumber,referralPersonName,referralPhoneVariants} from './website-referral-matches.js';
 import {reviewWebsiteReferrer} from './project-contacts.js';
 import {readFileBase64} from './project-care.js';
@@ -88,21 +88,22 @@ function cancel(form, d, key, route, label = 'Cancel') {
 function saveButton(label) { const n = el('button', label, 'primary'); n.type = 'submit'; n.dataset.label = label; return n; }
 function valid(form) { for (const n of form.querySelectorAll('[required]')) { n.setCustomValidity(''); if (!n.value.trim()) n.setCustomValidity('Please enter this information.'); } return form.reportValidity(); }
 
-const emptyIntakeAddress={street:'',suburb:'',state:'',postcode:'',geocode:null};
+const emptyIntakeAddress={street:'',street2:'',suburb:'',state:'',postcode:'',geocode:null};
 function intakeAddressFields(form,d,isClient){
   const group=el('fieldset');group.className='form-grid';
   group.append(el('legend',isClient?'Residential address':'Address'),
     el('p',isClient?'TADSA normally does the work at this address. A suburb or postcode can help find nearby technicians even if the street is unknown.':'For a client this becomes the residential address. For other people it is their contact address.','field-help'));
   const street=field(group,'Street address',d,'street',{max:250});
+  const street2=field(group,'Address line 2 (optional)',d,'street2',{max:250});
   const suburb=field(group,'Suburb or town',d,'suburb',{max:100});
   const state=selectField(group,'State or territory',d,'state',[['','Not recorded'],...AUSTRALIAN_STATES.map(s=>[s,s])]);
   const postcode=field(group,'Postcode',d,'postcode',{max:4});postcode.inputMode='numeric';postcode.pattern='[0-9]{4}';
   form.append(group);
-  attachAddressLookup(street,{draft:d,geoField:'geocode',fields:{street:'street',suburb:'suburb',state:'state',postcode:'postcode',keys:['street','suburb','state','postcode'],elements:{street,suburb,state,postcode}}});
+  attachAddressLookup(street,{draft:d,geoField:'geocode',fields:{street:'street',suburb:'suburb',state:'state',postcode:'postcode',keys:['street','street2','suburb','state','postcode'],elements:{street,street2,suburb,state,postcode}}});
 }
 function intakeAddressPayload(d){
-  if(![d.street,d.suburb,d.state,d.postcode].some(value=>value?.trim()))return {};
-  return {initialAddress:{street:d.street??'',suburb:d.suburb??'',state:d.state??'',postcode:d.postcode??'',geocode:d.geocode??null}};
+  if(![d.street,d.street2,d.suburb,d.state,d.postcode].some(value=>value?.trim()))return {};
+  return {initialAddress:{street:d.street??'',street2:d.street2??'',suburb:d.suburb??'',state:d.state??'',postcode:d.postcode??'',geocode:d.geocode??null}};
 }
 
 async function newClient(view, arg) {
@@ -359,16 +360,19 @@ function websiteIntake(form,d,draw){
   box.append(pdfLabel,copyLabel,actions,preview,message,alternate);form.append(box);
   if(d.websiteMapping)showProblem({referralMapping:d.websiteMapping},d.websiteMappingPdf);
 }
+function programmeField(form,d){
+  selectField(form,'Programme',d,'programme',[['','Choose a programme'],['TAD','TAD'],['FW','FW — Freedom Wheels']]).required=true;
+}
 function projectPayload(d){
-  return {requestId:d.requestId,title:d.title.trim(),summary:d.summary.trim(),kind:d.kind,intakeChannel:d.intakeChannel,
+  return {requestId:d.requestId,title:d.title.trim(),summary:d.summary.trim(),kind:d.kind,programme:d.programme||'',intakeChannel:d.intakeChannel,
     followUpOn:d.followUpOn??reviewDay(),...coordinationValues(d),
     ...(d.websiteReferral?{websiteReferral:d.websiteReferral}:{})};
 }
 
 function websiteClientDraft(answers){
-  const {phone,mobilePhone,dateOfBirth,ndisNumber,disability}=reviewableClientDetails(answers);
-  return {name:referralPersonName(answers.client),phone,mobilePhone,email:'',dateOfBirth,ndisNumber,disability,
-    ...websiteResidence(answers.address),allowDuplicate:false};
+  const {phone,mobilePhone,dateOfBirth,ndisNumber,disability,email}=reviewableClientDetails(answers);
+  return {name:referralPersonName(answers.client),phone,mobilePhone,email:answers.clientEmail?email:'',dateOfBirth,ndisNumber,disability,
+    ...websiteResidence(answers.address,answers.addressLine2),allowDuplicate:false};
 }
 function websiteClientPayload(client){
   return {name:client.name.trim(),email:client.email.trim(),phone:client.phone.trim(),allowDuplicate:client.allowDuplicate,
@@ -379,7 +383,7 @@ function websiteClientReview(group,d){
   const overview=el('div');
   function updateOverview(){
     overview.replaceChildren(reviewList([['New client',client.name],['Phone',client.phone],['Mobile',client.mobilePhone===client.phone?'':client.mobilePhone],
-      ['Residential address',[client.street,client.suburb,client.state,client.postcode].filter(Boolean).join(' ')],['Date of birth',client.dateOfBirth],
+      ['Residential address',[client.street,client.street2,client.suburb,client.state,client.postcode].filter(Boolean).join(' ')],['Date of birth',client.dateOfBirth],
       ['Disability information',client.disability],['NDIS participant number',client.ndisNumber],['Client email',client.email]].filter(([,value])=>value)));
   }
   updateOverview();group.append(overview);
@@ -390,12 +394,14 @@ function websiteClientReview(group,d){
   entry('Phone number','phone',{type:'tel',max:40});
   entry('Mobile phone','mobilePhone',{type:'tel',max:40});
   entry('Date of birth','dateOfBirth',{type:'date'}).max=reviewDay();
-  if(referralNdisNumber(answers)){
-    const number=entry('NDIS participant number','ndisNumber',{max:30});
-    number.pattern='[0-9 ]{3,30}';number.inputMode='numeric';
+  const reportedNdis=suppliedNdisNumber(answers);
+  if(reportedNdis){
+    const number=entry('NDIS participant number','ndisNumber',{max:30,help:'Use nine digits, or leave this blank if the number is unconfirmed.'});
+    number.pattern=participantNumberPattern;number.inputMode='numeric';
+    if(!client.ndisNumber){edit.open=true;fields.append(el('p','Please check the participant number supplied on the form: '+reportedNdis,'field-help'));}
   }
   entry('Disability information','disability',{type:'textarea',max:1000});
-  entry('Street address','street',{max:250});entry('Suburb or town','suburb',{max:100});
+  entry('Street address','street',{max:250});entry('Address line 2','street2',{max:250});entry('Suburb or town','suburb',{max:100});
   const stateLabel=el('label','State or territory','workflow-field'),state=el('select');
   state.append(...options([['','Not recorded'],...AUSTRALIAN_STATES.map(value=>[value,value])],client.state));
   state.addEventListener('change',()=>{client.state=state.value;touch(d);updateOverview();});
@@ -577,6 +583,8 @@ function reviewedWebsiteEnquiry(slot,d,key,draw){
     touch(d);draw();focusEnquiryHeading();
   }));
   const group=el('fieldset',null,'form-grid');group.append(el('legend','Client'),el('p','Website form names '+original.answers.client+'.','field-help'));
+  const preferred=referralPreferredContact(original.answers);
+  if(preferred)group.append(reviewList([['Who to contact about this enquiry',preferred]]));
   if(d.referralClientMode&&d.referralLookupName)group.append(el('p','Directory checked using '+d.referralLookupName+'.','field-help'));
   if(d.referralClientMode){
     const change=button('Change client choice',()=>{
@@ -606,6 +614,7 @@ function reviewedWebsiteEnquiry(slot,d,key,draw){
   }else websiteClientChoices(group,d,draw);
   const details=el('fieldset',null,'form-grid');details.append(el('legend','Enquiry details'));
   const receipt=field(details,'Date office received enquiry',original,'receivedOn',{type:'date',required:true,draft:d});receipt.max=reviewDay();
+  programmeField(details,d);
   field(details,'Project title',d,'title',{required:true});
   field(details,'What does the client need?',d,'summary',{type:'textarea',required:true,max:2000});
   field(details,'Review date',d,'followUpOn',{type:'date'});
@@ -733,6 +742,7 @@ async function newProject(view, clientId) {
       const picker=createRecordPicker({label:'Existing client',kind:'clients',selectedId:d.clientId,required:true,onChange:async(id,item)=>{d.clientId=id;selected=item?{person:{name:item.name},details:{residentialAddress:item.address}}:null;touch(d);if(id){try{const client=await request('clients/'+id);if(d.clientId===id){selected=client;if(d.step===3&&slot.isConnected)draw();}}catch{}}}});picker.element.recordPicker=picker;form.append(picker.element,link('Create new client','new-client/project','button secondary'),el('p','Search by name, reference, phone, email or address. Confirm the person’s details before choosing.','field-help'));
     } else if (d.step === 2) {
       form.append(note(`Client: ${selected?.person.name ?? 'Choose a client first'}`));
+      programmeField(form,d);
       field(form,'Project title',d,'title',{required:true,help:'A short description the client and team will recognise.'});
       field(form,'What does the client need?',d,'summary',{type:'textarea',required:true,max:2000,help:'Describe the goal in the client’s words. Avoid unnecessary sensitive information.'});
       field(form,'Review date',d,'followUpOn',{type:'date',help:'Starts at today. Change it to when the team should review this enquiry.'});
@@ -743,13 +753,14 @@ async function newProject(view, clientId) {
     } else if (d.step === 3) {coordinationFields(form,d,dirs,null,clientMatchLocation(selected?.details));}
     else {
       const payer = d.fundingStatus==='unknown' ? 'Not known yet — follow up' : d.fundingStatus==='self' ? `Client: ${selected?.person.name}` : d.payerLabel||d.payerId||'Choose a payer';
-      form.append(reviewList([['Client',selected?.person.name],['Project',d.title],['Need',d.summary],['Expected payer',payer],['Funding notes',d.fundingNotes||'None recorded'],['Skills',d.requiredSkills.join(', ')||'Not specified'],['Technical team',dirs.technicians.filter(t=>(d.technicianIds??[]).includes(t.id)).map(t=>t.name+(t.id===d.technicianId?' (lead)':'')).join(', ')||'Not assigned yet']]));
+      form.append(reviewList([['Client',selected?.person.name],['Project',d.title],['Programme',d.programme||'Choose a programme'],['Need',d.summary],['Expected payer',payer],['Funding notes',d.fundingNotes||'None recorded'],['Skills',d.requiredSkills.join(', ')||'Not specified'],['Technical team',dirs.technicians.filter(t=>(d.technicianIds??[]).includes(t.id)).map(t=>t.name+(t.id===d.technicianId?' (lead)':'')).join(', ')||'Not assigned yet']]));
       form.append(note('Check the client and project details before saving. No emails, work instructions or invoices will be sent.'));
     }
     const actions=el('div',null,'actions');const next=saveButton(d.step===4?'Save enquiry':'Continue');
     if(d.step>1)actions.append(button('Back',()=>{d.step--;draw();slot.querySelector('h2').tabIndex=-1;slot.querySelector('h2').focus({preventScroll:true});window.scrollTo(0,0);}));
     actions.append(next,cancel(form,d,key,d.clientId?'client/'+d.clientId:'projects','Cancel new enquiry'));form.append(notice,actions);box.append(form);slot.append(box);
     form.addEventListener('submit',e=>{e.preventDefault();if(d.step===1&&!d.clientId){notice.replaceChildren(note('Choose the existing client or create a new client to continue.',true));return;}if(!allocationValid(form,d,notice))return;
+      if(d.step>=3&&!d.programme){d.step=2;draw();return;}
       if(d.step<4){d.step++;draw();slot.querySelector('h2').tabIndex=-1;slot.querySelector('h2').focus({preventScroll:true});window.scrollTo(0,0);return;}
       save(form,d,notice,next,'projects','POST',{...projectPayload(d),clientId:d.clientId},result=>{drafts.delete(key);host.announce('Enquiry saved.');location.hash='project/'+result.id;});
     });

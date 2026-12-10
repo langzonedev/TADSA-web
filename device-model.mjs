@@ -3,7 +3,7 @@ import {technicianLocation} from './technician-location-model.js';
 import {organisationRoles,organisationContactDetails,ORGANISATION_CONTACT_FIELDS} from './organisation-model.js';
 import {RESIDENTIAL_FIELDS,CLIENT_GEOCODE_FIELDS,residentialFields,clientGeocodes,initialPersonAddress,initialContactAddress,initialClientResidence} from './client-address.js';
 import {createLifecycle} from './lifecycle-model.js';
-import {normaliseProfileDetails} from './profile-details-model.js';
+import {normaliseProfileDetails,validParticipantNumber} from './profile-details-model.js';
 import {intakeMetadata,referralAssessmentInstructions,reviewedContactAdditions,validateWebsiteReferral,websiteResidence} from './website-referral.js';
 import {checkSelfReferral,localReferrerMatches,referrerIdentity,referralPhoneVariants,reviewedReferrerChoice} from './website-referral-matches.js';
 import {createProjectDetails,validateReviewDate,projectNeedsReview} from './project-details-model.js';
@@ -56,7 +56,7 @@ export function dispatch(d,path,method='GET',input={},query=new URLSearchParams(
  const directoryStatus=x=>d.profileDetails?.[x.id]?.contact?.directoryStatus??'current';
  const person=x=>({membershipStatus:'Not recorded',cohorts:[],...x,directoryStatus:directoryStatus(x),active:x.active!==false&&directoryStatus(x)!=='inactive',...Object.fromEntries(['residentialAddress',...RESIDENTIAL_FIELDS].map(k=>[k,d.clients.find(c=>c.personId===x.id)?.details?.[k]??''])),roleConflict:!x.roles.length||x.roles.some(r=>!roles.includes(r)),role:x.roles.join(', '),clientId:d.clients.find(c=>c.personId===x.id)?.id??null,projects:d.projects.filter(p=>d.relationships.some(r=>r.projectId===p.id&&r.id===x.id)||d.clients.some(c=>c.id===p.clientId&&c.personId===x.id)).map(project),audit:d.recordEvents.filter(e=>e.recordId===x.id&&(actorContext?.role==='administrator'||actorContext?.manageSensitiveDetails||e.action!=='Technician credentials updated'))});
  function project(p){const {legacyPrimaryRecordId,primaryRecordId,primaryReference,...visible}=p;const c=find('clients',p.clientId),pe=find('people',c.personId),tech=d.people.find(x=>x.id===p.coordination.technicianId);const created=d.audit.find(e=>e.projectId===p.id&&e.action==='Project created');return {...visible,followUpOn:d.projectAdminDetails?.[p.id]?.followUpOn??'',coordinatorAccountId:d.projectAdminDetails?.[p.id]?.coordinatorAccountId??'',cancelled:!!d.lifecycles[p.id]?.cancellation,financeHandoff:!!d.lifecycles[p.id]?.financeHandoff,openedAt:created?adelaideDay(created.at):p.openedAt,clientId:c.id,clientName:pe.name,relationships:d.relationships.filter(r=>r.projectId===p.id).map(r=>({...r,name:find(r.type==='person'?'people':'organisations',r.id).name})),skillMatch:p.coordination.technicianIds.length?p.coordination.requiredSkills.every(s=>p.coordination.technicianIds.some(id=>d.people.find(x=>x.id===id)?.technician?.skills.includes(s))):null,audit:d.audit.filter(e=>e.projectId===p.id)};}
- function client(c){const pe=find('people',c.personId),contacts=d.contacts.filter(x=>x.clientId===c.id&&x.active!==false).map(x=>({...x,...Object.fromEntries(['name','email','phone'].map(k=>[k,find('people',x.personId)[k]]))}));const details={reference:'CL-'+c.id.slice(7),name:pe.name,email:pe.email,phone:pe.phone,residentialAddress:'',residentialSuburb:'',residentialState:'',residentialPostcode:'',residentialGeocode:null,workGeocode:null,workAddress:'',sameAsResidential:true,preferredContact:'client',representativePersonId:null,contactNeeds:'',...c.details,name:pe.name,email:pe.email,phone:pe.phone,version:pe.version};const contact=details.preferredContact==='representative'?d.people.find(x=>x.id===details.representativePersonId):pe;details.complete=Boolean(details.residentialAddress&&details.workAddress&&contact&&(details.preferredContact!=='representative'||contacts.some(x=>x.personId===contact.id))&&(contact.email||String(contact.phone).replace(/\D/g,'').length>=5));const projects=d.projects.filter(p=>p.clientId===c.id).map(project);return {...c,ndis:{number:d.clientNdis[c.id]?.number??'',version:d.clientNdis[c.id]?.version??0},person:{...pe,directoryStatus:directoryStatus(pe),role:pe.roles.join(', ')},details,projects,relationships:[...new Map(projects.flatMap(p=>p.relationships).map(r=>[r.type+':'+r.id+':'+r.role,r])).values()],contacts,audit:d.recordEvents.filter(e=>e.recordId===c.id)};}
+ function client(c){const pe=find('people',c.personId),contacts=d.contacts.filter(x=>x.clientId===c.id&&x.active!==false).map(x=>({...x,...Object.fromEntries(['name','email','phone'].map(k=>[k,find('people',x.personId)[k]]))}));const details={reference:'CL-'+c.id.slice(7),name:pe.name,email:pe.email,phone:pe.phone,residentialAddress:'',residentialAddressLine2:'',residentialSuburb:'',residentialState:'',residentialPostcode:'',residentialGeocode:null,workGeocode:null,workAddress:'',sameAsResidential:true,preferredContact:'client',representativePersonId:null,contactNeeds:'',...c.details,name:pe.name,email:pe.email,phone:pe.phone,version:pe.version};const contact=details.preferredContact==='representative'?d.people.find(x=>x.id===details.representativePersonId):pe;details.complete=Boolean(details.residentialAddress&&details.workAddress&&contact&&(details.preferredContact!=='representative'||contacts.some(x=>x.personId===contact.id))&&(contact.email||String(contact.phone).replace(/\D/g,'').length>=5));const projects=d.projects.filter(p=>p.clientId===c.id).map(project);return {...c,ndis:{number:d.clientNdis[c.id]?.number??'',version:d.clientNdis[c.id]?.version??0},person:{...pe,directoryStatus:directoryStatus(pe),role:pe.roles.join(', ')},details,projects,relationships:[...new Map(projects.flatMap(p=>p.relationships).map(r=>[r.type+':'+r.id+':'+r.role,r])).values()],contacts,audit:d.recordEvents.filter(e=>e.recordId===c.id)};}
  const entity=(table,key)=>table==='people'?person(find(table,key)):{...find(table,key),directoryStatus:find(table,key).directoryStatus??'current',active:find(table,key).directoryStatus!=='inactive',projects:d.projects.filter(p=>d.relationships.some(r=>r.projectId===p.id&&r.id===key)).map(project)};
  const estimateRecorded=key=>d.operations[key]?.remainingMinutes!=null&&d.operations[key].workEstimateRecorded!==false;
  const ops=key=>({projectId:key,version:find('projects',key).version,...structuredClone(operationDefaults),...d.operations[key],workEstimateRecorded:estimateRecorded(key),approvedByName:d.people.find(p=>p.id===d.operations[key]?.approvedBy)?.name??d.operations[key]?.approvedBy??'',approvalLegacy:!!d.operations[key]?.approvedBy&&!d.people.some(p=>p.id===d.operations[key]?.approvedBy),notes:d.operations[key]?.notes??[],invoices:(d.operations[key]?.invoices??[]).map(i=>({...i,paidCents:(d.workPlans[key]?.payments??[]).filter(x=>x.invoiceId===i.id).reduce((n,x)=>n+x.amountCents,0)})),projectId:key,version:find('projects',key).version});
@@ -183,7 +183,7 @@ export function dispatch(d,path,method='GET',input={},query=new URLSearchParams(
   if(kind==='availability'&&sub==='entries'&&Object.hasOwn(input,'calendarVersion'))keys.push('calendarVersion');
   if(keys&&!id&&['clients','people'].includes(kind))keys.push(...['language','initialAddress'].filter(k=>Object.hasOwn(input,k)));
   if(keys&&kind==='people'&&keys.includes('roles'))keys.push(...['membershipStatus','cohorts'].filter(k=>Object.hasOwn(input,k)));
-  if(keys&&kind==='projects'&&!id)keys.push(...['followUpOn','websiteReferral','intakeChannel','clientAdditions','websiteReferrer','websiteReferralPdf'].filter(key=>Object.hasOwn(input,key)));
+  if(keys&&kind==='projects'&&!id)keys.push(...['followUpOn','programme','websiteReferral','intakeChannel','clientAdditions','websiteReferrer','websiteReferralPdf'].filter(key=>Object.hasOwn(input,key)));
   if(keys&&Object.hasOwn(input,'technicianIds')&&kind==='projects'&&(!id||sub==='coordination'))keys.push('technicianIds');
   if(keys&&(Object.keys(input).length!==keys.length||keys.some(k=>!Object.hasOwn(input,k))))fail('Supply exactly the required fields.');
   if(keys?.includes('requestId')&&!input.requestId)fail('Supply a valid request identifier.');
@@ -194,7 +194,7 @@ export function dispatch(d,path,method='GET',input={},query=new URLSearchParams(
   find('clients',id);const saved=d.clientNdis[id]??{number:'',version:0};
   if(method==='GET')return {...saved};
   if(method!=='PUT')fail('This action is not available.',405);
-  integer(input.version,2147483647);const number=str(input.number,30);if(number&&!/^[0-9 ]{3,30}$/.test(number))fail('Enter a numeric NDIS number or leave it blank.');
+  integer(input.version,2147483647);const number=str(input.number,30);if(number!==saved.number&&number&&!validParticipantNumber(number))fail('Enter a nine-digit NDIS participant number or leave it blank.');
   if(saved.version!==input.version)fail('The client NDIS number changed. Reload and compare.',409,{code:'VERSION_CONFLICT'});
   if(saved.number!==number){d.clientNdis[id]={number,version:saved.version+1};event('clients',id,'NDIS number updated',{numberChanged:true});}
   return {...(d.clientNdis[id]??saved)};
@@ -245,7 +245,7 @@ export function dispatch(d,path,method='GET',input={},query=new URLSearchParams(
    const existing=!isNew&&d.projects.find(p=>p.clientId===input.clientId&&canonical(d.projectAdminDetails?.[p.id]?.websiteReferral)===canonical(referral));
    if(existing)fail('A matching website referral is already on enquiry '+existing.reference+'. Check that enquiry before creating another.',409);
   }
-  const metadata=intakeMetadata({...input,websiteReferral:referral});
+  const metadata=intakeMetadata({...input,websiteReferral:referral},{creating:true});
   if(Object.hasOwn(input,'websiteReferralPdf')){
    if(!referral||input.intakeChannel!=='website')fail('Review the website enquiry before filing its original PDF.');
    const prior=d.projects.find(project=>d.projectAdminDetails?.[project.id]?.websiteReferral&&
@@ -273,15 +273,15 @@ export function dispatch(d,path,method='GET',input={},query=new URLSearchParams(
    if(Object.hasOwn(input,'clientAdditions')){
     const details=selected.details??{},oldNumber=d.clientNdis[clientId];
     const current={...profile.contact,phone:person.phone,email:person.email,ndisNumber:oldNumber?.number,
-     residence:[details.residentialAddress,details.residentialSuburb,details.residentialState,details.residentialPostcode].some(Boolean)};
+     residence:[details.residentialAddress,details.residentialAddressLine2,details.residentialSuburb,details.residentialState,details.residentialPostcode].some(Boolean)};
     const additions=reviewedContactAdditions(input.clientAdditions,referral.answers,current);
     const {phone,email,residence,ndisNumber,...contact}=additions;
     if(phone)person.phone=phone;
     if(email)person.email=email;
     if(phone||email||residence)person.version++;
     if(residence){
-     const address=initialPersonAddress(websiteResidence(residence));
-     selected.details={...details,residentialAddress:address.street,residentialSuburb:address.suburb,residentialState:address.state,
+     const address=initialPersonAddress(websiteResidence(residence,referral.answers.addressLine2));
+     selected.details={...details,residentialAddress:address.street,residentialAddressLine2:address.street2||'',residentialSuburb:address.suburb,residentialState:address.state,
       residentialPostcode:address.postcode,residentialGeocode:null,...(details.sameAsResidential===false?{}:{workAddress:address.street,workGeocode:null})};
     }
     if(ndisNumber){

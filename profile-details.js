@@ -83,6 +83,7 @@ function phoneFields(form,d){
 function clientContactFields(form,d,client){
  const group=node('fieldset',null,'contact-address-fields');group.append(node('legend','Addresses and contact preferences'));form.append(group);
  const elements={};elements.residentialAddress=input(group,'Residential street address',d,'residentialAddress',500);
+ elements.residentialAddressLine2=input(group,'Residential address line 2',d,'residentialAddressLine2',250);
  const locality=node('div',null,'contact-locality-row');group.append(locality);
  elements.residentialSuburb=input(locality,'Residential suburb or town',d,'residentialSuburb',100);
  elements.residentialState=field(locality,'Residential state or territory',d,'residentialState','text',[['','Not recorded'],...AUSTRALIAN_STATES.map(s=>[s,s])]);
@@ -103,8 +104,8 @@ export function contactOverviewValues(person,profile,client=null){
  const d=profile.contact,phones=new Map(),addresses=new Map();
  for(const [label,value]of [['Primary phone',person.phone],['Home phone',d.homePhone],['Work phone',d.workPhone],['Mobile phone',d.mobilePhone]]){if(!value)continue;const key=phoneIdentity(value);if(phones.has(key))phones.get(key)[0]+=' / '+label.toLowerCase();else phones.set(key,[label,value]);}
  const addAddress=(label,value)=>{if(!value)return;const key=normal(value);if(addresses.has(key))addresses.get(key)[0]+=' / '+label.toLowerCase();else addresses.set(key,[label,value]);};
+ if(client){const c=client.details,suffix=[c.residentialSuburb,c.residentialState,c.residentialPostcode].filter(Boolean).join(' '),residential=!c.residentialAddressLine2&&suffix&&normal(c.residentialAddress).endsWith(' '+normal(suffix))?c.residentialAddress:residentialAddressText(c);addAddress('Residential address',residential);if(!c.sameAsResidential)addAddress('TADSA work address',c.workAddress);}
  addAddress('Contact address',[d.addressLine1,d.addressLine2,d.suburb,d.state,d.postcode].filter(Boolean).join(', '));
- if(client){const c=client.details,suffix=[c.residentialSuburb,c.residentialState,c.residentialPostcode].filter(Boolean).join(' '),residential=suffix&&normal(c.residentialAddress).endsWith(' '+normal(suffix))?c.residentialAddress:residentialAddressText(c);addAddress('Residential address',residential);if(!c.sameAsResidential)addAddress('TADSA work address',c.workAddress);}
  const {number:phone,preferredChannel}=profileContactPhone(person.phone,d),primaryAddress=[...addresses.values()][0],phoneKey=phoneIdentity(phone);
  const contact=[['Email',person.email||'Not recorded'],[primaryAddress?.[0]||'Address',primaryAddress?.[1]||'Not recorded'],[preferredChannel?'Phone ('+preferredChannel+')':'Phone',phone||'Not recorded']];
  const personal=[...(client||hasRole(person,'Client')||d.disability?[['Disability',d.disability||'Not recorded']]:[]),['Additional comments',d.additionalComments||'Not recorded'],['Language',d.language||'Not recorded'],...(client?[['NDIS participant number',client.ndis?.number||'Not recorded']]:[]),['Date of birth',displayDate(d.dateOfBirth)]];
@@ -192,7 +193,7 @@ export async function renderProfileDetails(parent,person,{client=null}={}){
   form.append(node('p','Inactive records remain available in history and search. Choose Current when the person returns. Needs review marks information to check; it does not merge or delete records. This status does not change sign-in accounts or permissions.','field-help'));
   let addressParent=form;
   if(client){
-   addressParent=node('details',null,'care-details');addressParent.open=Boolean(d.addressLine1||d.addressLine2||d.suburb||d.state||d.postcode);addressParent.append(node('summary','Separate contact address (optional)'),node('p','Only record an address here if it serves a different contact purpose. The residential address above does not need to be entered twice. Existing separate addresses are retained.','field-help'));form.append(addressParent);
+   addressParent=node('details',null,'care-details');addressParent.open=Boolean(d.addressLine1||d.addressLine2||d.suburb||d.state||d.postcode);addressParent.append(node('summary','Separate contact address (optional)'),node('p','Use this for correspondence sent somewhere other than the residence. Work visits use the residential or work address selected above.','field-help'));form.append(addressParent);
   }
   const elements={addressLine1:input(addressParent,'Contact address line 1',d,'addressLine1',250),addressLine2:input(addressParent,'Contact address line 2',d,'addressLine2',250),suburb:input(addressParent,'Contact suburb or town',d,'suburb',120),state:input(addressParent,'Contact state or region',d,'state',80),postcode:input(addressParent,'Contact postcode',d,'postcode',20)};
   attachAddressLookup(elements.addressLine1,{draft:d,geoField:'geocode',fields:{street:'addressLine1',suburb:'suburb',state:'state',postcode:'postcode',keys:['addressLine1','addressLine2','suburb','state','postcode'],elements}});
