@@ -117,9 +117,11 @@ export function clientQuoteDraft(project,current,recipient){
  const quote=assertCurrentClientQuote(current),email=String(recipient??'').trim();
  if(email.length>254||!/^[^\s@<>,;?&#]+@[^\s@<>,;?&#]+\.[^\s@<>,;?&#]+$/.test(email))throw Error('Enter one valid client email address first.');
  const subject=`TADSA ${project.reference} — quote revision ${quote.version}`;
+ const {issuedOn,expires}=quoteIssueDates(current,quote);
  const body=['Hello,',`Re project reference ${project.reference} — quote revision ${quote.version}`,
   'Please find attached our quotation as requested.','Work requested: '+quote.workDescription,quote.notes,
   'Quoted total: '+money(quote.totalCents)+' AUD.',
+  issuedOn?`Issued on ${issuedOn}. Valid until ${expires}.`:quoteValidityTerm,
   'If you would like to proceed, please reply with the approval details requested in the quotation or complete and return its acceptance section.',
   'If you have any questions or would like to discuss the proposed work, please get in touch.',
   'Kind regards,\nProject Manager\n'+quoteOffice.name+'\n'+quoteOffice.street+'\n'+quoteOffice.post+'\nPhone '+quoteOffice.phone+'\nwww.tadsa.org.au\nNDIA provider number 93543924'
@@ -130,6 +132,12 @@ export function quoteValidUntil(at){
  const date=typeof at==='string'?at.slice(0,10):'';if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return '';
  const parsed=new Date(date+'T00:00:00.000Z');if(!Number.isFinite(parsed.getTime())||parsed.toISOString().slice(0,10)!==date)return '';
  parsed.setUTCDate(parsed.getUTCDate()+30);return parsed.toISOString().slice(0,10);
+}
+const quoteValidityTerm='This quotation is valid for 30 days from its date of issue.';
+function quoteIssueDates(current,quote){
+ const sent=current.state.history?.find(event=>event.action==='issueQuote'&&event.data?.quoteVersion===quote.version);
+ const issuedOn=sent?.data.sentOn,expires=quoteValidUntil(issuedOn);
+ return expires?{issuedOn,expires}:{issuedOn:'',expires:''};
 }
 const quoteOffice={
  name:'Technology for Ageing and Disability (SA) Inc',street:'31 Blacks Rd, Gilles Plains SA 5086',
@@ -156,18 +164,19 @@ function freedomWheelsQuoteTerms(reference,version){
  <p><a href="https://www.productsafety.gov.au/business/search-mandatory-standards/bicycles-mandatory-standard">ACCC Product Safety Australia — Bicycles mandatory standard</a></p></section>`;
 }
 export function clientQuoteDocument(project,current,client,business={},_plan={},_payer=null,logo=''){
- const quote=assertCurrentClientQuote(current),quoteDate=quote.at?.slice(0,10),expires=quoteValidUntil(quote.at);
+ const quote=assertCurrentClientQuote(current),preparedOn=quote.at?.slice(0,10);
+ const {issuedOn,expires}=quoteIssueDates(current,quote);
  const programme=quoteRevisionProgramme(current,quote);
  const title='Quotation — '+project.reference+' / revision '+quote.version;
  const issuer={issuerName:business.issuerName||quoteOffice.name,address:business.address||quoteOffice.street,contact:business.contact||'Phone '+quoteOffice.phone};
  const abn=business.abn||(!business.issuerName?quoteOffice.abn:'');
  const name=client?.person?.name||project.clientName,address=residentialAddressText(client?.details);
- const facts='<h2>Service Agreement</h2>'+(abn?record('ABN',abn):'')+(quoteDate?record('Quotation date',quoteDate):'')+
+ const facts='<h2>Service Agreement</h2>'+(abn?record('ABN',abn):'')+(issuedOn?record('Issued on',issuedOn):preparedOn?record('Prepared on',preparedOn):'')+
   (name?record('Client name',name):'')+(address?record('Client address',address):'');
  const description='<h2>Service summary</h2><p class="scope">'+escape(quote.workDescription)+'</p>'+
   (quote.notes?'<p class="scope">'+escape(quote.notes)+'</p>':'')+record('Quoted total',money(quote.totalCents)+' AUD');
  const tax=business.gstConfirmed===true&&business.gstMode==='not-registered'?'<p>No GST is charged.</p>':'';
- const terms='<h2>Terms and conditions</h2><p>This quotation is valid for 30 days from its date of issue.</p>'+
+ const terms='<h2>Terms and conditions</h2><p>'+quoteValidityTerm+'</p>'+
   (expires?record('Valid until',expires):'')+'<p>Modifications made by TADSA to your equipment may affect the product warranty.</p>';
  const feedback='<h2>Incidents and complaints</h2><p>Clients, NDIS participants, family members, carers and representatives can raise concerns or give TADSA feedback at any time. TADSA reports incidents to the NDIS Quality and Safeguards Commission when required.</p>';
  return htmlDocument(title,'<main class="quote-service">'+facts+description+tax+terms+quoteAcceptance()+feedback+

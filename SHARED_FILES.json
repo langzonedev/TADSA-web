@@ -1,5 +1,5 @@
 {
-  "sourceRevision": "580e21188b97ec43e7ac23b040ba3d0c8a3139e7",
+  "sourceRevision": "34e55ec275b02aecd1b3eda852d5d526c429d619",
   "note": "Content hashes are authoritative; source working tree may contain the current uncommitted integration.",
   "files": {
     "spreadsheet-file.js": {
@@ -264,7 +264,7 @@
     },
     "finance-pack.js": {
       "source": "public/finance-pack.js",
-      "sha256": "c0d5b676bf638caa7d6e289a43b903b0340910508d96e939e75ae6373e8f7365",
+      "sha256": "0bf215ec92b87c1d5931bd17b4e46b92c505a47671ac4459e4ebbc4e38967b44",
       "transform": null
     },
     "technician-credentials.js": {
@@ -390,5 +390,5 @@
       "transform": "Replace boot entry with device adapter and PWA metadata; truthful device storage disclosure"
     }
   },
-  "shellHash": "78413a1c0b001135384f3fd69ffcb5914903c202ae70afd4be6322d78337133e"
+  "shellHash": "e71b3e0c7ad42c34684df2b720e101e8ee1a8cdb97e604ee65cd206af3748f1e"
 }
