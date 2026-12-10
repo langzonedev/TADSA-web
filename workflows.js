@@ -119,24 +119,35 @@ async function newClient(view, arg) {
   intakeAddressFields(form,d,true);
   const notice = el('div'); const actions = el('div', null, 'actions'); const submit = saveButton('Save client');
   actions.append(submit, cancel(form, d, key, d.forProject ? 'new-project' : 'people')); form.append(notice, actions); box.append(form); view.append(box);
+  function continueWithClient(id){
+    drafts.delete(key);
+    if(!d.forProject){location.hash='client/'+id;return;}
+    const project=drafts.get('new-project');
+    if(project){
+      if(project.websiteReferral){project.clientId='';project.chooseReferralClient=true;delete project.referralClientMode;delete project.referralCandidate;delete project.clientAdditions;}
+      else{project.clientId=id;project.step=2;}
+    }
+    location.hash='new-project/'+id;
+  }
+  form.addEventListener('input',event=>{
+    if(['name','email','phone'].includes(event.target.name)){d.allowDuplicate=false;notice.replaceChildren();}
+  });
   function duplicates(rows) {
     const match = panel('Please check these existing records');
-    match.append(el('p', 'A matching name or contact detail does not always mean the same person. Open the record and check before creating another client.'));
-    for (const r of rows) match.append(link(`${r.name} · ${r.phone || r.email || 'No contact details'}`, `${r.type === 'client' ? 'client' : 'person'}/${r.id}`, 'duplicate-result'));
+    const canReuseClient=d.forProject&&!drafts.get('new-project')?.websiteReferral;
+    match.append(el('p',canReuseClient?'Compare the contact details or open the record before choosing. Using an existing client leaves their saved details as they are.':'Open a possible match and check its details before creating a separate client.'));
+    for (const r of rows){
+      const row=el('div',null,'actions');
+      row.append(link([r.name,r.phone,r.email].filter(Boolean).join(' · '),`${r.type==='client'?'client':'person'}/${r.id}`,'duplicate-result'));
+      if(canReuseClient&&r.type==='client'&&r.directoryStatus!=='inactive'){
+        row.append(button('Use client CL-'+r.id.slice(7)+' for this enquiry',()=>continueWithClient(r.id)));
+      }
+      match.append(row);
+    }
     match.append(button('This is a different person — create separate client', () => { d.allowDuplicate = true; d.requestId = crypto.randomUUID(); form.requestSubmit(); })); notice.append(match);
   }
   form.addEventListener('submit', e => { e.preventDefault(); if (!valid(form)) return; save(form, d, notice, submit, 'clients', 'POST', { requestId: d.requestId, name: d.name.trim(), email: d.email.trim(), phone: d.phone.trim(), language:d.language.trim(), allowDuplicate: d.allowDuplicate,...intakeAddressPayload(d) }, result => {
-    drafts.delete(key); host.announce('Client saved.');
-    if (d.forProject) {
-      const project = drafts.get('new-project');
-      if(project){
-        project.clientId=result.id;
-        if(project.websiteReferral){project.clientId='';project.chooseReferralClient=true;delete project.referralClientMode;delete project.referralCandidate;delete project.clientAdditions;}
-        else project.step=2;
-      }
-      location.hash='new-project/'+result.id;
-    }
-    else location.hash = 'client/' + result.id;
+    host.announce('Client saved.');continueWithClient(result.id);
   }, duplicates); });
   if (d.pending) { notice.append(note('A previous save was not confirmed. Retry it safely.')); lock(form, true, submit); submit.textContent = 'Retry save safely'; }
 }
@@ -273,7 +284,7 @@ function focusEnquiryHeading(){
   if(heading){heading.tabIndex=-1;heading.focus();}
 }
 function websiteDraftDefaults(answers){
-  return {step:1,clientId:'',title:answers.need.split('\n')[0].slice(0,120),summary:answers.need.slice(0,2000),followUpOn:reviewDay(),
+  return {step:1,clientId:'',programme:'',title:answers.need.split('\n')[0].slice(0,120),summary:answers.need.slice(0,2000),followUpOn:reviewDay(),
     fundingStatus:'unknown',fundingNotes:referralFundingNotes(answers),payerId:'',payerLabel:'',technicianId:'',technicianIds:[],requiredSkills:[],
     assignmentAcknowledged:false,needsAcknowledgement:false};
 }
@@ -447,11 +458,12 @@ function referralComparison(answers,item,crmName){
     return [label,submitted,recorded,recorded?state:'unknown'];
   }
   const location=[item.address,item.suburb,item.state,item.postcode].filter(Boolean).join(', ');
+  const submittedAddress=[answers.address,answers.addressLine2].filter(Boolean).join('\n');
   const values=[
     ['Name',answers.client,item.name,item.comparison.name,crmName?({match:'Matches CRM name',partial:'Partial CRM name match',different:'Differs from CRM name',unknown:'Cannot compare CRM name'})[item.comparison.name]:undefined],
     ['Date of birth',answers.birth,date(item.dateOfBirth),item.comparison.dateOfBirth],
     telephoneRow('Phone','phone'),telephoneRow('Mobile','mobile'),
-    ['Address',answers.address,location,item.comparison.postcode]
+    ['Address',submittedAddress,location,item.comparison.postcode]
   ];
   for(const [label,submitted,recorded,state,crossChannel] of values){
     if(!submitted&&!recorded)continue;
@@ -479,7 +491,7 @@ async function reviewDirectoryClient(id,d,draw,notice){
     const contact=profile.contact;
     const item={id:client.id,reference:client.details.reference,name:client.person.name,phone:client.person.phone,
       email:client.person.email,disability:contact.disability,ndisNumber:client.ndis?.number,mobile:contact.mobilePhone,homePhone:contact.homePhone,workPhone:contact.workPhone,dateOfBirth:contact.dateOfBirth,
-      address:client.details.residentialAddress,suburb:client.details.residentialSuburb,state:client.details.residentialState,
+      address:[client.details.residentialAddress,client.details.residentialAddressLine2].filter(Boolean).join(', '),suburb:client.details.residentialSuburb,state:client.details.residentialState,
       postcode:client.details.residentialPostcode,directoryStatus:contact.directoryStatus||client.person.directoryStatus};
     if(item.directoryStatus==='inactive'){notice.replaceChildren(note('This client is inactive. Check the directory record before continuing.',true));return;}
     item.comparison=compareReferralIdentity(referralMatchInput(d.websiteReferral.answers,d.referralLookupName),item);

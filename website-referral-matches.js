@@ -93,7 +93,7 @@ export function localReferralMatches(data,input){
     const contact=data.profileDetails?.[person.id]?.contact??{},details=c.details??{};
     candidates.push({id:c.id,personId:person.id,reference:'CL-'+c.id.slice(7),name:person.name,
       dateOfBirth:contact.dateOfBirth??'',phone:person.phone??'',mobile:contact.mobilePhone??'',
-      homePhone:contact.homePhone??'',workPhone:contact.workPhone??'',address:details.residentialAddress??'',
+      homePhone:contact.homePhone??'',workPhone:contact.workPhone??'',address:[details.residentialAddress,details.residentialAddressLine2].filter(Boolean).join(', '),
       suburb:details.residentialSuburb??'',state:details.residentialState??'',postcode:details.residentialPostcode??'',
       directoryStatus:person.active===false?'inactive':contact.directoryStatus??person.directoryStatus??'current'});
   }

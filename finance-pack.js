@@ -113,9 +113,10 @@ export function assertStableDocumentSnapshot(before,after){
  const [project,current,,details]=before;
  if(project.version!==current.version||(details&&details.version!==project.version)||JSON.stringify(before)!==JSON.stringify(after))throw Error('Project or supporting records changed while preparing the document. Please prepare it again.');
 }
+const validQuoteEmail=email=>email.length<=254&&/^[^\s@<>,;?&#]+@[^\s@<>,;?&#]+\.[^\s@<>,;?&#]+$/.test(email);
 export function clientQuoteDraft(project,current,recipient){
  const quote=assertCurrentClientQuote(current),email=String(recipient??'').trim();
- if(email.length>254||!/^[^\s@<>,;?&#]+@[^\s@<>,;?&#]+\.[^\s@<>,;?&#]+$/.test(email))throw Error('Enter one valid client email address first.');
+ if(!validQuoteEmail(email))throw Error('Enter one valid client email address first.');
  const subject=`TADSA ${project.reference} — quote revision ${quote.version}`;
  const {issuedOn,expires}=quoteIssueDates(current,quote);
  const body=['Hello,',`Re project reference ${project.reference} — quote revision ${quote.version}`,
@@ -374,26 +375,39 @@ export function renderFinancePack(parent,project,lifecycle,options={}){
   section.append(clientControls);
   const clientEmail=field(clientControls,'Client quote email address',clientDraft,'recipient','email');
   clientEmail.maxLength=254;
+  const guidance=node('div');clientControls.append(guidance);
   let recipientEdited=false,draftVersion=0;
   clientEmail.addEventListener('input',()=>{recipientEdited=true;draftVersion++;preview.replaceChildren();});
-  request('clients/'+project.clientId).then(client=>{
-   if(!recipientEdited)clientEmail.value=clientDraft.recipient=client.person?.email||'';
-  }).catch(()=>{clientControls.append(node('p','Enter the client’s email address to prepare a draft.','field-help'));});
+  function showQuoteRecipient(client,details){
+   const {quoteName,quoteEmail,quoteAddress}=details.websiteReferral?.answers??{};
+   const destination=[quoteName,quoteEmail,quoteAddress].filter(Boolean).join(' · ');
+   if(!recipientEdited)clientEmail.value=clientDraft.recipient=destination?'':client.person?.email||'';
+   guidance.replaceChildren();
+   if(!destination)return;
+   guidance.append(node('p','Quote recipient on website form: '+destination,'field-help'));
+   if(quoteEmail&&validQuoteEmail(quoteEmail))guidance.append(action('Use website quote email',()=>{
+    clientEmail.value=quoteEmail;clientEmail.dispatchEvent(new Event('input',{bubbles:true}));
+   }));
+   else guidance.append(node('p','Use the postal details above or enter a verified email address.','field-help'));
+  }
+  Promise.all([request('clients/'+project.clientId),options.adminDetails??request('projects/'+project.id+'/admin-details')])
+   .then(([client,details])=>showQuoteRecipient(client,details))
+   .catch(()=>{guidance.replaceChildren(node('p','Recipient details could not be loaded. Preparing a draft will check them again.','field-help'));});
   const readDraft=async()=>{
    const p=await request('projects/'+project.id);
-   return Promise.all([p,request('projects/'+p.id+'/lifecycle'),request('clients/'+p.clientId)]);
+   return Promise.all([p,request('projects/'+p.id+'/lifecycle'),request('clients/'+p.clientId),request('projects/'+p.id+'/admin-details')]);
   };
   clientControls.append(action('Prepare client quote email draft',async()=>{
    const version=++draftVersion,isCurrent=()=>version===draftVersion&&clientControls.isConnected;
    preview.replaceChildren();
    try{
     const reviewed=await readDraft();if(!isCurrent())return;
-    const [p,current,client]=reviewed;
+    const [p,current,client,details]=reviewed;
     assertStableDocumentSnapshot(reviewed,reviewed);
     if(assertCurrentClientQuote(current).version!==lifecycle.state?.quotes?.at(-1)?.version)throw Error('The quote revision changed. Reopen the project and review the current quote.');
-    if(!recipientEdited)clientEmail.value=clientDraft.recipient=client.person?.email||'';
+    showQuoteRecipient(client,details);
     const address=clientDraft.recipient.trim(),draft=clientQuoteDraft(p,current,address);
-    showMail(preview,address,draft.subject,draft.body,'Attach the downloaded quote for this revision before sending. Record the send in the workflow afterwards.',
+    showMail(preview,address,draft.subject,draft.body,'Open the downloaded quote, save it as a PDF from the print menu, and attach that PDF before sending. Then record the send in the workflow.',
      async()=>assertStableDocumentSnapshot(reviewed,await readDraft()),isCurrent,'quote');
    }catch(error){if(isCurrent())preview.replaceChildren(notice(error.message,true));}
   }),preview);

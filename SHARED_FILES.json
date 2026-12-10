@@ -1,5 +1,5 @@
 {
-  "sourceRevision": "34e55ec275b02aecd1b3eda852d5d526c429d619",
+  "sourceRevision": "ff5b32ce1bc19b59930aad436ae656edf0700f94",
   "note": "Content hashes are authoritative; source working tree may contain the current uncommitted integration.",
   "files": {
     "spreadsheet-file.js": {
@@ -54,7 +54,7 @@
     },
     "website-referral-matches.js": {
       "source": "public/website-referral-matches.js",
-      "sha256": "b061bbbb10932b458308e5dcf0928e0771bf812c0c36de4782d5016121750147",
+      "sha256": "3b7fe2e759b456a89d13e38ee4817afe61193041f00558c4f36086f47afd1bdd",
       "transform": null
     },
     "assessment-pack-model.js": {
@@ -64,7 +64,7 @@
     },
     "assessment-workspace.js": {
       "source": "public/assessment-workspace.js",
-      "sha256": "3d9c4c4ac5e91783c9468763db4650eba8058c58b267d9ecffb6e05f2c8be8bd",
+      "sha256": "e491c730c8d06394218a3bbd347a068a0953c5d31dfaecfee69de4be326256ff",
       "transform": null
     },
     "website-referral.js": {
@@ -264,7 +264,7 @@
     },
     "finance-pack.js": {
       "source": "public/finance-pack.js",
-      "sha256": "0bf215ec92b87c1d5931bd17b4e46b92c505a47671ac4459e4ebbc4e38967b44",
+      "sha256": "2c20b5273f6ba8a5f74cdc8e02991d31c02fe57c62b316e931765ab0e687970f",
       "transform": null
     },
     "technician-credentials.js": {
@@ -289,7 +289,7 @@
     },
     "report-builder.js": {
       "source": "public/report-builder.js",
-      "sha256": "714299fe28ade7744b086769d3d55ba47af79f063b73d66ca4d236c4da996253",
+      "sha256": "e604e0d78061cc89acfa0990517d5456401b04d2c2347874a818ad288b1ff0c6",
       "transform": null
     },
     "jpeg.js": {
@@ -319,7 +319,7 @@
     },
     "workflows.js": {
       "source": "public/workflows.js",
-      "sha256": "3cb5d6cc04a7b32feec030b64843fe1a11a8b298a8c79d24a7e458c82819b101",
+      "sha256": "dff471444f7b7cb7faa6956d962d0020c01ac3e738e9f4ec328cd4737a18d44f",
       "transform": null
     },
     "operations.js": {
@@ -390,5 +390,5 @@
       "transform": "Replace boot entry with device adapter and PWA metadata; truthful device storage disclosure"
     }
   },
-  "shellHash": "e71b3e0c7ad42c34684df2b720e101e8ee1a8cdb97e604ee65cd206af3748f1e"
+  "shellHash": "1650da6138dc8e2ab08c18ee0080335ed2b56a057ff20871fa4b4fc1ee42610d"
 }

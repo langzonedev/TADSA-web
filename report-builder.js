@@ -15,7 +15,7 @@ export function emailRecipients(rows){
  return {emails:[...addresses],missing,duplicates};
 }
 function emailCoverage(missing,duplicates){
- return `${missing} records without a usable email. ${duplicates} duplicate addresses omitted. Review recipients and consent before copying into BCC.`;
+ return `${missing} ${missing===1?'record':'records'} without a usable email. ${duplicates} duplicate ${duplicates===1?'address':'addresses'} omitted. Review recipients and consent before copying into BCC.`;
 }
 export function renderReportBuilder(view){
  let query={dataset:'organisations',columns:[],filters:[],limit:50,offset:0},result=null,requestController,sequence=0,disposed=false;
@@ -84,11 +84,39 @@ export function renderReportBuilder(view){
  }
 
  function format(value,field){if(value===null||value===undefined||value==='')return 'Not recorded';if(Array.isArray(value))return value.join(', ');if(field.type==='number')return new Intl.NumberFormat('en-AU',{maximumFractionDigits:2}).format(value);return String(value);}
+ function showEmailList(rows,matching){
+  const {emails,missing,duplicates}=emailRecipients(rows);
+  const box=node('section',null,'panel report-email');
+  box.append(node('h3',emails.length+' unique email '+(emails.length===1?'address':'addresses')),node('p',emailCoverage(missing,duplicates),'field-help'));
+  if(emails.length){
+   const text=node('textarea');
+   text.readOnly=true;
+   text.value=emails.join('; ');
+   labelControl(box,matching?'Matching email addresses for BCC':'Email addresses for BCC',text);
+   box.append(action(matching?'Copy matching email addresses':'Copy email addresses',async()=>{
+    try{await navigator.clipboard.writeText(text.value);feedback.replaceChildren(notice('Email addresses copied.'));}
+    catch{text.focus();text.select();feedback.replaceChildren(notice('The addresses are selected. Use Copy to put them on the clipboard.'));}
+   }));
+  }
+  output.querySelector('.report-email')?.remove();
+  output.append(box);
+ }
  function show(){
   output.replaceChildren();const rows=result.rows;const meta=config();const columns=query.columns.map(key=>fieldList().find(f=>f.key===key));
   output.append(node('h2',`${rows.length} ${meta.label.toLowerCase()} shown`),node('p',`Rows ${rows.length?query.offset+1:0}–${query.offset+rows.length}${result.hasMore?' · More results available':''}. Page actions use the displayed rows; matching exports include up to 1,000 records.`,'field-help'));
-  const actions=node('div',null,'actions');const download=action('Download this page (CSV)',()=>{const lines=[columns.map(f=>csvCell(f.label)).join(','),...rows.map(row=>columns.map(f=>csvCell(Array.isArray(row[f.key])?row[f.key].join('; '):row[f.key])).join(','))];const url=URL.createObjectURL(new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=node('a');a.href=url;a.download='tadsa-'+query.dataset+'-page-'+(Math.floor(query.offset/query.limit)+1)+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});download.disabled=!rows.length;actions.append(download,action('Download matching records (up to 1,000)',()=>exportMatching(false)));if(query.columns.includes('email'))actions.append(action('Get matching emails (up to 1,000 records)',()=>exportMatching(true)));
-  if(query.columns.includes('email'))actions.append(action('Get email list for this page',()=>{const {emails,missing,duplicates}=emailRecipients(rows);const box=node('section',null,'panel');box.append(node('h3',`${emails.length} unique email addresses`),node('p',emailCoverage(missing,duplicates),'field-help'));const text=node('textarea');text.readOnly=true;text.value=emails.join('; ');labelControl(box,'Email addresses for BCC',text);box.append(action('Copy email addresses',async()=>{try{await navigator.clipboard.writeText(text.value);feedback.replaceChildren(notice('Email addresses copied.'));}catch{text.focus();text.select();}}));output.querySelector('.report-email')?.remove();box.classList.add('report-email');output.append(box);}));output.append(actions);
+  const actions=node('div',null,'actions');const download=action('Download this page (CSV)',()=>{const lines=[columns.map(f=>csvCell(f.label)).join(','),...rows.map(row=>columns.map(f=>csvCell(Array.isArray(row[f.key])?row[f.key].join('; '):row[f.key])).join(','))];const url=URL.createObjectURL(new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=node('a');a.href=url;a.download='tadsa-'+query.dataset+'-page-'+(Math.floor(query.offset/query.limit)+1)+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});download.disabled=!rows.length;
+  const noMatches=query.offset===0&&!rows.length;
+  const matchingDownload=action('Download matching records (up to 1,000)',()=>exportMatching(false));
+  matchingDownload.disabled=noMatches;
+  actions.append(download,matchingDownload);
+  if(query.columns.includes('email')){
+   const matching=action('Get matching emails (up to 1,000 records)',()=>exportMatching(true));
+   const page=action('Get email list for this page',()=>showEmailList(rows,false));
+   matching.disabled=noMatches;
+   page.disabled=!rows.length;
+   actions.append(matching,page);
+  }
+  output.append(actions);
   if(!rows.length)output.append(notice('No records match. Try removing a condition or changing its value.'));
   else{const wrap=node('div',null,'report-table-wrap'),table=node('table'),head=node('thead'),tr=node('tr');for(const f of columns){const th=node('th',f.label);th.scope='col';tr.append(th);}head.append(tr);const body=node('tbody');for(const row of rows){const tr=node('tr');for(const f of columns){const td=node('td');if(['name','reference','title'].includes(f.key)&&row.id){const a=node('a',format(row[f.key],f));a.href='#'+({organisations:'organisation',people:'person',mailing:'person',projects:'project'})[query.dataset]+'/'+row.id;td.append(a);}else td.textContent=format(row[f.key],f);tr.append(td);}body.append(tr);}table.append(head,body);wrap.tabIndex=0;wrap.setAttribute('aria-label','Report results; scroll horizontally for more columns');wrap.append(table);output.append(wrap);}
   const pages=node('div',null,'actions');const prev=action('Previous page',()=>{query.offset=Math.max(0,query.offset-query.limit);load();});prev.disabled=query.offset===0;const next=action('Next page',()=>{query.offset+=query.limit;load();});next.disabled=!result.hasMore;pages.append(prev,next);output.append(pages);
@@ -101,7 +129,7 @@ export function renderReportBuilder(view){
     const response=await fetch('/api/reports/query',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...snapshot,offset,limit:100}),signal:controller.signal});const data=await response.json();if(!response.ok)throw Error(data.error||'Export unavailable.');if(current!==sequence||disposed)return;rows.push(...data.rows);more=data.hasMore;if(!more)break;
    }
    feedback.replaceChildren(notice(`${rows.length} records collected.${more?' Limit reached: this is the first 1,000 matches. Narrow the conditions for a complete smaller list.':''} Results reflect records read during this export.`));
-   if(emailsOnly){const {emails,missing,duplicates}=emailRecipients(rows);const box=node('section',null,'panel report-email');box.append(node('h3',emails.length+' unique email addresses'),node('p',emailCoverage(missing,duplicates),'field-help'));const text=node('textarea');text.readOnly=true;text.value=emails.join('; ');labelControl(box,'Matching email addresses for BCC',text);box.append(action('Copy matching email addresses',async()=>{try{await navigator.clipboard.writeText(text.value);}catch{text.focus();text.select();}}));output.querySelector('.report-email')?.remove();output.append(box);}
+   if(emailsOnly)showEmailList(rows,true);
    else{const columns=snapshot.columns.map(key=>REPORT_DATASETS[snapshot.dataset].fields.find(f=>f.key===key));const lines=[columns.map(f=>csvCell(f.label)).join(','),...rows.map(row=>columns.map(f=>csvCell(Array.isArray(row[f.key])?row[f.key].join('; '):row[f.key])).join(','))];const url=URL.createObjectURL(new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=node('a');a.href=url;a.download='tadsa-'+snapshot.dataset+(more?'-first-1000':'-matching')+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   }catch(error){if(current===sequence&&!disposed)feedback.replaceChildren(notice(error.name==='AbortError'?'Export timed out. Narrow the conditions and try again. No partial file was downloaded.':error.message,true));}
   finally{clearTimeout(timeout);if(current===sequence&&!disposed){run.disabled=false;cancel.hidden=true;}}

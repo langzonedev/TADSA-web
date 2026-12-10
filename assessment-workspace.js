@@ -56,10 +56,16 @@ function renderPreparation(parent,project,current,admin,templates,files){
   field(form,'Report form to send',d,'reportTemplateRevision','text',choices);
   form.append(node('p',(isFW?'The Freedom Wheels form includes the clinic details and bike or trike fitting options. ':'')+'The Excel report includes the work and estimate sections.'+(latest?' TADSA’s uploaded blank is supplied as saved.':''),'field-help'));
   if(admin.documentFolderUrl){const a=node('a','Open project SharePoint folder');a.href=admin.documentFolderUrl;a.target='_blank';a.rel='noopener noreferrer';form.append(a);}
+  let previewAttempt=0;
+  instructions.addEventListener('input',()=>{previewAttempt++;preview.hidden=true;});
   const message=node('div');const view=action('Preview assessment request',async()=>{
-   try{if(!instructions.reportValidity())return;const before=await readContext(project.id);const content=documentContent(before,d.instructions);assertStableDocumentSnapshot(before,before);previewContext=before;
+   const attempt=++previewAttempt;
+   try{if(!instructions.reportValidity())return;const before=await readContext(project.id);
+    if(attempt!==previewAttempt||!form.isConnected)return;
+    assertStableDocumentSnapshot(before,before);
+    const content=documentContent(before,d.instructions);previewContext=before;
     previewRows(preview,content.requestRows,()=>{preview.hidden=true;view.focus();});message.replaceChildren();
-   }catch(error){message.replaceChildren(notice(error.message,true));}
+   }catch(error){if(attempt===previewAttempt)message.replaceChildren(notice(error.message,true));}
   });
   form.append(view,message,preview);
  },path+'/assessment-pack','POST',async d=>{
