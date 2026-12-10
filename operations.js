@@ -192,8 +192,11 @@ export function printProjectSummary(p,ops,lifecycle){
 }
 function renderDocuments(view,p,ops,lifecycle,options={}){
  const quote=lifecycle.state?.quotes?.at(-1),quotePanel=node('section',null,'panel latest-quote-panel');quotePanel.dataset.quotePanel='';quotePanel.tabIndex=-1;quotePanel.setAttribute('aria-label','Latest quote');quotePanel.append(node('h2','Latest quote'));if(quote){quotePanel.append(node('p',`Revision ${quote.version} · $${money(quote.totalCents)} AUD`));if(quote.notes)quotePanel.append(node('p',quote.notes));}else quotePanel.append(node('p','No quote has been recorded. Continue the current workflow to complete the assessment and prepare a quote.'));const reason=projectDocumentAvailability(p,lifecycle).quote;if(quote&&!reason)renderFinancePack(quotePanel,p,lifecycle,{quoteOnly:true});else if(quote)quotePanel.append(node('p',reason));if(options.openWorkflow)quotePanel.append(button('Review current workflow',options.openWorkflow));else quotePanel.append(link('Return to project','project/'+p.id));view.append(quotePanel);
-view.append(notice('Review before printing. These are provisional internal drafts, not the approved customer forms. No email is sent.'));
-  renderSavedDocumentDownloads(view,p,{costReturn:Boolean(lifecycle.state?.costReturns?.length),returns:lifecycle.state?.costReturns,summaries:lifecycle.state?.costSummaries,memberCosts:usesTeamCostSummary(lifecycle)});
+  const copies=node('section',null,'panel project-print-controls');
+  copies.append(node('h2','Print and download'),node('p','Review the internal drafts below before printing. No email is sent.','field-help'));
+  renderSavedDocumentDownloads(copies,p,{costReturn:Boolean(lifecycle.state?.costReturns?.length),returns:lifecycle.state?.costReturns,summaries:lifecycle.state?.costSummaries,memberCosts:usesTeamCostSummary(lifecycle)});
+  copies.append(button('Print / save as PDF',()=>window.print()));
+  view.append(copies);
   view.append(projectSummaryArticle(p,ops,lifecycle));
 
   for (const i of ops.invoices) {
@@ -227,5 +230,4 @@ view.append(notice('Review before printing. These are provisional internal draft
     for(const warning of i.readinessWarnings||[])inv.append(node('p',warning,'document-warning'));
     inv.append(node('p','Payment terms: '+(business.paymentTerms||'Not configured')),node('p','Payment details: '+(business.bankDetails||'Not configured')),node('p','Saved invoice snapshot. This document does not confirm receipt of payment.','field-help'));view.append(inv);
   }
-  view.append(button('Print / save as PDF',()=>window.print()));
 }

@@ -156,8 +156,10 @@ function coordinationValues(d) { return { requiredSkills: d.requiredSkills, tech
 function coordinationFields(form, d, directories, focus, target={}) {
   if (focus !== 'team') {
   const funding = el('fieldset'); funding.append(el('legend', 'Who is expected to pay?'),el('p','This is the expected funding contact. Agreed dollar contributions and the invoice recipient are recorded under Costs. Once contributions are saved, they are shown as the payers on the overview.','field-help'));
-  selectField(funding, 'Payer', d, 'fundingStatus', [['unknown','Not known yet'],['self','The client'],['organisation','An organisation'],['person','Another person']], () => { d.payerId = '';d.payerLabel=''; drawPayer(); });
-  const payerSlot = el('div'); funding.append(payerSlot);
+  const payerFields=focus==='funding'?el('div',null,'project-payer-fields'):funding;
+  if(payerFields!==funding)funding.append(payerFields);
+  selectField(payerFields, 'Payer', d, 'fundingStatus', [['unknown','Not known yet'],['self','The client'],['organisation','An organisation'],['person','Another person']], () => { d.payerId = '';d.payerLabel=''; drawPayer(); });
+  const payerSlot = el('div'); payerFields.append(payerSlot);
   function drawPayer() { payerSlot.querySelectorAll('.record-picker').forEach(n=>n.recordPicker?.destroy());payerSlot.replaceChildren(); if (['organisation', 'person'].includes(d.fundingStatus)) {
     const capturedKind=d.fundingStatus,capturedId=d.payerId;const picker=createRecordPicker({label:capturedKind==='organisation'?'Paying organisation':'Paying person',kind:capturedKind==='organisation'?'organisations':'people',selectedId:capturedId,required:true,onChange:(id,item)=>{d.payerId=id;d.payerLabel=item?selectionLabel(item):'';touch(d);}});picker.element.recordPicker=picker;payerSlot.append(picker.element);picker.ready.then(()=>{if(d.fundingStatus===capturedKind&&d.payerId===capturedId&&picker.element.isConnected&&capturedId)d.payerLabel=picker.select.selectedOptions[0]?.textContent;});
   } }
@@ -792,6 +794,7 @@ async function editCoordination(view,id,options={}) {
   if(!options.embedded)title(view,focus?label:'Funding & technical team',project.title,'project/'+id);
 
   const box=panel(focus?null:'Review the allocation');
+  if(focus==='funding'&&options.embedded)box.classList.add('project-funding-editor');
   if(focus!=='funding')renderTravelComparison(box,projectLocation,dirs.technicians);
   const form=el('form',null,'form-grid');trackDraftForm(form,'workflow',key,{label:focus==='funding'?'Funding':'Team',context:project.reference+' · '+project.title});coordinationFields(form,d,dirs,focus,projectLocation);
   const notice=el('div');const actions=el('div',null,'actions');const submit=saveButton('Save '+label.toLowerCase());

@@ -506,3 +506,113 @@ main > [hidden], [data-section-loading=true] > :not(.project-section-loading) { 
   .finance-hard-copy tr { break-inside: avoid; }
 }
 .session-expiry-notice{position:fixed;z-index:1000;bottom:1rem;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 2rem);padding:.75rem 1rem;border:1px solid var(--line);border-radius:.5rem;background:var(--surface,#fff);color:var(--ink,#172238);box-shadow:0 2px 10px #0002;font-size:.95rem}
+
+/* Keep the project identity stationary. Each section owns the layout inside its frame. */
+.project-workspace {
+  --project-panel-padding: clamp(1rem, 1.2vw, 1.25rem);
+  --project-panel-gap: .875rem;
+  --project-heading-size: 1.125rem;
+}
+@media screen {
+  html:has(.project-workspace) { scrollbar-gutter: stable; }
+  html[data-theme=dark] .project-workspace .project-header-fact > button.summary-heading-link:not(:hover) {
+    background: transparent;
+  }
+  .project-workspace > .project-subnav:not([hidden]) {
+    border-bottom: 1px solid var(--line);
+    padding-block: .625rem;
+  }
+  .project-workspace .project-task-navigation {
+    gap: .4rem 1rem;
+    align-items: center;
+    margin: 0 0 var(--project-panel-gap);
+    padding-block: 0 .625rem;
+  }
+  .project-workspace [role=tabpanel] { min-inline-size: 0; }
+  .project-workspace .project-embedded-pane > div > .workflow-panel {
+    max-inline-size: none;
+  }
+  .project-workspace .project-embedded-pane > h2 {
+    margin: 0 0 .65rem;
+    font-size: 1.25rem;
+    line-height: 1.3;
+  }
+  .project-workspace [role=tabpanel] > .panel,
+  .project-workspace .project-embedded-pane > div > .panel:not(.print-document) {
+    padding: var(--project-panel-padding);
+    margin-block: 0 var(--project-panel-gap);
+  }
+  .project-workspace [role=tabpanel] > .project-record-section,
+  .project-workspace .project-embedded-pane > div > .project-record-section {
+    padding: var(--project-panel-padding);
+    margin-block: 0 var(--project-panel-gap);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--surface);
+  }
+  .project-workspace [role=tabpanel] :is(.panel:not(.print-document),.project-record-section) > h2 {
+    margin-block: 0 .65rem;
+    font-size: var(--project-heading-size);
+    line-height: 1.35;
+  }
+  .project-workspace .project-embedded-pane :is(.field-help, .workflow-panel > p) {
+    max-inline-size: 76ch;
+  }
+  .project-workspace [data-project-section="Team"] .form-grid > fieldset,
+  .project-workspace [data-project-section="Team"] .workflow-panel > .form-grid,
+  .project-workspace [data-project-section="Hold or resume work"] .operations-form {
+    max-inline-size: 66rem;
+  }
+  .project-workspace [data-project-section="Record hours"] .operations-form {
+    max-inline-size: 46rem;
+  }
+  .project-workspace [data-project-section="Audit trail"] .panel > p {
+    max-inline-size: 77ch;
+    line-height: 1.55;
+  }
+  .project-workspace .audit {
+    display: grid;
+    grid-template-columns: minmax(0,1fr);
+    gap: .3rem 1rem;
+    margin: 0;
+    padding: .8rem 0;
+    border: 0;
+    border-block-start: 1px solid var(--line);
+    overflow-wrap: anywhere;
+  }
+  .project-workspace .audit strong { font-size: 1rem; line-height: 1.4; }
+  .project-workspace .audit small,
+  .project-workspace .project-history-note small {
+    font-size: .8125rem;
+    line-height: 1.5;
+    color: var(--muted);
+    margin: 0;
+  }
+  .project-workspace .panel .audit p {
+    grid-column: 1 / -1;
+    max-inline-size: 80ch;
+    margin: 0;
+    line-height: 1.5;
+    font-size: .9375rem;
+  }
+  .project-history-note { padding-block: .75rem; border-block-start: 1px solid var(--line); overflow-wrap: anywhere; }
+  .project-history-note .case-note { max-inline-size: 80ch; overflow-wrap: anywhere; }
+}
+@media screen and (min-width: 72rem) {
+  .project-workspace .audit { grid-template-columns: minmax(0,34ch) minmax(0,44ch); align-items: baseline; }
+  .project-workspace [data-project-section="Contacts"] > div:has(> .panel:nth-child(2):last-child) {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) minmax(0,1.25fr);
+    align-items: start;
+    gap: var(--project-panel-gap);
+  }
+}
+@media screen and (max-width: 36rem) {
+  .project-workspace .project-task-navigation { column-gap: .35rem; }
+  .project-workspace .project-task-navigation > button {
+    min-height: 44px;
+    padding-inline: .45rem;
+    font-size: .875rem;
+  }
+  #content .project-workspace .project-task-navigation > button.app-action { padding-inline: .45rem; }
+}

@@ -304,3 +304,180 @@ main#content .workflow-report-next[open]{border-inline-start:3px solid var(--acc
 .website-pdf-drop{display:grid;gap:8px;padding:16px;border:1px dashed currentColor;border-radius:8px}
 .website-pdf-drop input{max-width:100%}
 .website-pdf-review{overflow-wrap:anywhere}
+
+/* Project details and neighbouring forms share the pane; each save still belongs to one form. */
+.project-details-readback {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,24rem),1fr));
+  gap:var(--project-panel-gap,.875rem);
+  align-items:start;
+  margin-block-end:var(--project-panel-gap,.875rem);
+}
+.project-details-readback>.panel { min-width:0; margin:0; }
+.project-details-readback>:is(.message,.project-summary-editor) { grid-column:1/-1; }
+.project-details-readback .project-description {
+  max-inline-size:80ch;
+  white-space:pre-wrap;
+  overflow-wrap:anywhere;
+}
+.project-workspace .project-details-readback .project-description-label {
+  font-size:.875rem;
+  font-weight:600;
+  color:var(--muted);
+  margin-block:.75rem .3rem;
+}
+.project-workspace .project-details-readback .detail-pairs {
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,6.5rem),1fr));
+  gap:.65rem 1rem;
+  margin-block:.85rem 1rem;
+  max-inline-size:38rem;
+}
+.project-details-people {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));
+  align-content:start;
+  column-gap:1rem;
+}
+.project-details-people>:is(h2,p) { grid-column:1/-1; }
+.project-details-people .relationship-line {
+  min-width:0;
+  min-height:44px;
+  border-bottom:0;
+  border-top:1px solid var(--line);
+  overflow-wrap:anywhere;
+}
+.project-details-people .avatar { flex:none; }
+.project-workspace :is([data-project-section='Edit details'],[data-project-section='Funding'],[data-project-section='Feedback']) .workflow-panel {
+  max-width:none;
+}
+.project-workspace :is(.project-programme-form,.project-feedback-form,.project-location-form,.project-ndis-form,.project-funding-editor form) {
+  grid-template-columns:minmax(0,1fr);
+  gap:var(--project-panel-gap,.875rem);
+}
+.project-workspace :is(.project-programme-form,.project-feedback-form,.project-location-form,.project-ndis-form,.project-funding-editor form) .field-help { max-inline-size:85ch; }
+.project-workspace :is(.project-programme-form,.project-feedback-form,.project-location-form,.project-funding-editor form,.project-summary-editor) label:has(>textarea,>input[type=url]) {
+  inline-size:100%;
+  max-inline-size:75ch;
+}
+.project-workspace .project-location-form>label:has(input) { max-inline-size:75ch; }
+.project-form-pair,.project-location-fields,.project-bike-fields {
+  display:grid;
+  align-items:start;
+  gap:.875rem 1.25rem;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));
+}
+.project-form-pair { max-inline-size:40rem; }
+.project-programme-form { container-type:inline-size; }
+.project-programme-information,.project-programme-information>div { display:grid; min-width:0; gap:.875rem; align-content:start; }
+.project-programme-information a { justify-self:start; }
+@container (min-width:60rem) {
+  .project-programme-information { grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:1.5rem; }
+}
+.project-location-fields { max-inline-size:62rem; }
+.project-bike-fields>.workflow-field:has(textarea) { grid-column:1/-1; }
+.project-workspace .project-programme-form>.project-bike-specifications { min-inline-size:0; margin:0; }
+.project-programme-form .project-bike-specifications[hidden] { display:none; }
+.project-workspace :is(.project-feedback-form,.project-ndis-form)>.checkbox {
+  display:inline-flex;
+  flex-direction:row-reverse;
+  justify-self:start;
+  align-items:center;
+  min-height:44px;
+  margin:0;
+}
+.project-ndis-form>.workflow-field { max-inline-size:30rem; }
+.project-workspace .project-record-section>.workflow-panel:has(>.project-ndis-form,>.project-location-form) {
+  padding:0;
+}
+.project-workspace .project-funding-editor { container-type:inline-size; }
+.project-workspace .project-funding-editor form>fieldset {
+  padding:0;
+  margin:0;
+  border:0;
+  border-radius:0;
+  min-inline-size:0;
+  gap:var(--project-panel-gap,.875rem);
+}
+.project-funding-editor legend { padding:0; font-weight:700; }
+.project-payer-fields { display:grid; gap:var(--project-panel-gap,.875rem); align-content:start; min-width:0; }
+.project-payer-fields>div:empty { display:none; }
+.project-funding-editor select[name=fundingStatus] { max-inline-size:24rem; }
+.project-workspace :is(.project-programme-form,.project-feedback-form,.project-location-form,.project-ndis-form,.project-funding-editor form)>div:empty { display:none; }
+@container (min-width:58rem) {
+  .project-funding-editor form>fieldset { grid-template-columns:minmax(16rem,21rem) minmax(0,75ch); column-gap:1.5rem; align-items:start; }
+  .project-funding-editor fieldset>:is(legend,p) { grid-column:1/-1; }
+}
+
+/* Project files, printable documents and financial records. */
+@media screen {
+ .project-workspace .project-document-library {
+  display:grid;gap:var(--project-panel-gap);margin:0;padding:0;border:0;background:transparent;
+ }
+ .project-workspace :is(.project-files,.document-catalogue,.finance-pack-handoff),
+ .project-workspace [data-project-section="Costs & invoices"] > div > :is(.panel,.project-record-section) {
+  padding:var(--project-panel-padding);border:1px solid var(--line);border-radius:10px;background:var(--surface);
+ }
+ .project-workspace .project-files,
+ .project-workspace [data-project-section="Costs & invoices"] > div > :is(.panel,.project-record-section) {
+  margin:0 0 var(--project-panel-gap);
+ }
+ .project-workspace :is(.project-files,.document-catalogue,.finance-pack-handoff) > h2 {
+  margin:0 0 .65rem;font-size:var(--project-heading-size);line-height:1.35;
+ }
+ .project-workspace :is(.project-files,.document-catalogue,.finance-pack-handoff) > .field-help,
+ .project-workspace [data-project-section="Costs & invoices"] p {max-inline-size:76ch;line-height:1.5;}
+ .project-workspace .project-files > .workflow-panel {
+  max-inline-size:none;padding:.85rem 0 0;margin:.65rem 0 0;border:0;border-top:1px solid var(--line);border-radius:0;background:transparent;box-shadow:none;
+ }
+ .project-workspace .project-files > .workflow-panel h2 {font-size:1rem;}
+ .project-workspace .project-files > .workflow-panel form {max-inline-size:36rem;}
+ .project-workspace .project-files .file-row {padding:.6rem 0;}
+ .project-workspace .project-files .file-row > span:first-child {flex:0 1 36rem;}
+ .project-workspace .project-document-library > .workflow-panel {padding:var(--project-panel-padding);margin:0;}
+ .project-workspace .project-document-list {margin:0;padding:0;}
+ .project-workspace .project-document-list > div {
+  display:grid;grid-template-columns:minmax(0,1fr);gap:.3rem .9rem;align-items:start;
+  padding:.8rem 0;border-top:1px solid var(--line);
+ }
+ .project-workspace .project-document-list > div:last-child {padding-bottom:0;}
+ .project-workspace .project-document-list dt {font-weight:650;line-height:1.4;}
+ .project-workspace .project-document-list dd {margin:0;min-inline-size:0;overflow-wrap:anywhere;}
+ .project-workspace .document-row-description {max-inline-size:75ch;color:var(--muted);font-size:.9375rem;line-height:1.5;}
+ .project-workspace .document-row-actions:empty,
+ .project-workspace .document-row-actions .report-toolbar:empty {display:none;}
+ .project-workspace .document-row-actions :is(.actions,.report-toolbar,.form-grid) {margin-block:.3rem 0;}
+ .project-workspace .document-row-actions .actions {padding-block:0;border-block-start:0;}
+ .project-workspace .document-row-actions .form-grid {max-inline-size:44rem;}
+ .project-workspace .document-row-actions .workflow-field {max-inline-size:30rem;}
+ .project-workspace .finance-pack-handoff {container:finance-pack / inline-size;}
+ .project-workspace .finance-pack-handoff > .form-grid {
+  display:grid;grid-template-columns:minmax(0,1fr);gap:.8rem 1rem;max-inline-size:68rem;
+ }
+ .project-workspace .finance-pack-handoff .form-grid > label {margin:0;min-inline-size:0;}
+ .project-workspace .finance-pack-handoff .actions {margin-block:.85rem 0;}
+ .project-workspace [data-project-section="Costs & invoices"] > h2 {margin:0 0 .65rem;font-size:1.25rem;}
+ .project-workspace [data-project-section="Costs & invoices"] .form-grid {max-inline-size:46rem;}
+ .project-workspace .project-print-controls > .report-toolbar:empty {display:none;}
+ .project-workspace [data-project-section="Print documents"] .print-document {
+  padding:var(--project-panel-padding);margin:0 0 var(--project-panel-gap);
+ }
+ .project-workspace [data-project-section="Print documents"] .print-document > p {max-inline-size:76ch;}
+ .project-workspace [data-project-section="Prepare invoices"] .invoice-editor {max-inline-size:65rem;}
+ .project-workspace .project-document-list button {max-inline-size:100%;white-space:normal;}
+}
+@container finance-pack (min-width:38rem) {
+ .project-workspace .finance-pack-handoff > .form-grid {grid-template-columns:repeat(2,minmax(0,1fr));}
+}
+@container finance-pack (min-width:58rem) {
+ .project-workspace .finance-pack-handoff > .form-grid {grid-template-columns:minmax(18rem,1fr) minmax(14rem,.86fr) minmax(22rem,1.2fr);}
+}
+@media screen and (min-width:58rem) {
+ .project-workspace .project-document-list > div {
+  grid-template-columns:minmax(9rem,14rem) minmax(0,1fr);
+ }
+ .project-workspace .project-document-list dt {grid-column:1;grid-row:1 / span 2;}
+ .project-workspace .project-document-list dd {grid-column:2;}
+}
+@media print {
+ .project-print-controls,.latest-quote-panel > :is(button,a,.care-details) {display:none!important;}
+}

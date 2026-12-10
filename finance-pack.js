@@ -362,17 +362,42 @@ export function renderFinancePack(parent,project,lifecycle,options={}){
  const availability=options.library?projectDocumentAvailability(project,lifecycle,options.adminDetails):null;
  const quoteUnavailable=availability?.quote??clientQuoteUnavailableReason(lifecycle);
  const includeQuote=!quoteUnavailable;
- const section=node(options.quoteOnly||options.expanded?'section':'details',null,'care-details');section.append(node(options.quoteOnly||options.expanded?'h3':'summary',options.library?'Project documents and packs':options.quoteOnly?'Reviewed client quote':'Documents and Finance handoff'));parent.append(section);
- if(options.library){section.append(node('p','Download a generated draft to open, review and print it or save it as PDF. Send the Assessment Request to the technical member, then keep their returned assessment report in Project files. The Work Request includes a customer acceptance page. Keep copies of documents actually sent in Project files.','field-help'));const list=node('dl',null,'document-availability');for(const [kind,label] of [['assessment','Assessment Request'],['task','Work Request'],['quote','Client quote'],['cost','Actual cost return']]){const row=node('div');row.append(node('dt',label),node('dd',availability[kind]||'Available from the saved project record'));list.append(row);}section.append(list);}
+ const section=node(options.quoteOnly||options.expanded?'section':'details',null,options.library?'document-catalogue':'care-details');
+ section.append(node(options.library?'h2':options.quoteOnly||options.expanded?'h3':'summary',options.library?'Project documents and packs':options.quoteOnly?'Reviewed client quote':'Documents and Finance handoff'));
+ parent.append(section);
+ const libraryActions={};
+ if(options.library){
+  section.append(node('p','Open a saved document to review or print it. Keep copies of documents sent or returned in Project files.','field-help'));
+  const list=node('dl',null,'project-document-list');
+  const documents=[
+   ['cover','Enquiry / project cover sheet','Project and client details.'],
+   ['assessment','Assessment Request','Prepare the request and report form for the technical member.'],
+   ['task','Work Request','Includes the customer acceptance page.'],
+   ['quote','Client quote','Download the reviewed quote or prepare its email.'],
+   ['cost','Actual cost return','Print the recorded return and any available cost summary.']
+  ];
+  for(const [kind,title,description] of documents){
+   const row=node('div'),actions=node('dd',null,'document-row-actions');
+   row.append(node('dt',title),node('dd',availability[kind]||description,'document-row-description'),actions);
+   libraryActions[kind]=actions;
+   list.append(row);
+  }
+  section.append(list);
+ }
  if(!options.library&&quoteUnavailable&&(options.quoteOnly||lifecycle.state?.quotes?.length))section.append(notice(quoteUnavailable));
- if(!options.quoteOnly)section.append(node('p','Prepare a pack for Finance without giving them an app login. Download it, review its contents, then attach it to your email. Nothing is sent automatically.','field-help'));
- const controls=node('div',null,'form-grid'),d={purpose:(project.status==='closed'||lifecycle.state?.work?.status==='complete'||lifecycle.state?.cancellation||lifecycle.state?.closed)?'completion':'before_work',recipient:'',mailbox:'pm@tadsa.org.au'};if(!options.quoteOnly)section.append(controls);
+ const handoff=options.library?node('section',null,'finance-pack-handoff'):section;
+ if(options.library){handoff.append(node('h2','Finance handoff pack'));parent.append(handoff);}
+ if(!options.quoteOnly)handoff.append(node('p','Download the pack, review its contents and attach it to your email to Finance. Nothing is sent automatically.','field-help'));
+ const controls=node('div',null,'form-grid'),d={purpose:(project.status==='closed'||lifecycle.state?.work?.status==='complete'||lifecycle.state?.cancellation||lifecycle.state?.closed)?'completion':'before_work',recipient:'',mailbox:'pm@tadsa.org.au'};if(!options.quoteOnly)handoff.append(controls);
  field(controls,'Finance pack purpose',d,'purpose','text',[['before_work','Before work — approval and payment'],['completion','Completion — costs and reconciliation']]);
  field(controls,'Finance email address',d,'recipient','email');field(controls,'Suggested sending mailbox',d,'mailbox','text',[['pm@tadsa.org.au','Project management — pm@tadsa.org.au'],['fw@tadsa.org.au','Freedom Wheels — fw@tadsa.org.au'],['own','My own mailbox']]);
- const feedback=node('div');section.append(feedback);const buttons=node('div',null,'actions');section.append(buttons);
+ const feedback=node('div'),buttons=node('div',null,'actions');handoff.append(feedback,buttons);
+ const quoteButtons=libraryActions.quote?node('div',null,'actions'):buttons;
+ const quoteFeedback=libraryActions.quote?node('div'):feedback;
+ if(libraryActions.quote&&includeQuote)libraryActions.quote.append(quoteButtons,quoteFeedback);
  if(includeQuote){
   const clientControls=node('div',null,'form-grid'),clientDraft={recipient:''},preview=node('div');
-  section.append(clientControls);
+  (libraryActions.quote??section).append(clientControls);
   const clientEmail=field(clientControls,'Client quote email address',clientDraft,'recipient','email');
   clientEmail.maxLength=254;
   const guidance=node('div');clientControls.append(guidance);
@@ -413,10 +438,12 @@ export function renderFinancePack(parent,project,lifecycle,options={}){
    }catch(error){if(isCurrent())preview.replaceChildren(notice(error.message,true));}
   }),preview);
  }
- if(!options.quoteOnly)renderSavedDocumentDownloads(section,project,{costReturn:Boolean(lifecycle.state?.costReturns?.length),returns:lifecycle.state?.costReturns,summaries:lifecycle.state?.costSummaries,memberCosts:usesTeamCostSummary(lifecycle)});
+ if(options.library)renderSavedDocumentDownloads(libraryActions.cover,project,{costReturn:false});
+ if(!options.quoteOnly&&(!options.library||lifecycle.state?.costReturns?.length||lifecycle.state?.costSummaries?.length))renderSavedDocumentDownloads(libraryActions.cost??section,project,{cover:!options.library,costReturn:Boolean(lifecycle.state?.costReturns?.length),returns:lifecycle.state?.costReturns,summaries:lifecycle.state?.costSummaries,memberCosts:usesTeamCostSummary(lifecycle)});
  if(!options.quoteOnly){
-  if(options.openAssessment&&!availability?.assessment)section.append(action('Prepare assessment documents and emails',options.openAssessment));
-  renderWorkflowRequestDownloads(section,project,{assessment:!options.openAssessment&&!availability?.assessment,task:!availability?.task});
+  if(options.openAssessment&&!availability?.assessment)(libraryActions.assessment??section).append(action('Prepare assessment documents and emails',options.openAssessment));
+  if(!options.openAssessment&&!availability?.assessment)renderWorkflowRequestDownloads(libraryActions.assessment??section,project,{assessment:true,task:false});
+  if(!availability?.task)renderWorkflowRequestDownloads(libraryActions.task??section,project,{assessment:false,task:true});
  }
  if(!options.quoteOnly)buttons.append(action('Download Finance pack',async()=>{try{
   feedback.replaceChildren(notice('Preparing saved project details…'));
@@ -443,5 +470,5 @@ export function renderFinancePack(parent,project,lifecycle,options={}){
   download(storedZip(entries),safeName(p.reference)+'-finance-'+d.purpose+'.zip');feedback.replaceChildren(notice('Pack downloaded with project records and documents. Review it before sharing; attach it manually to your email.'));
  }catch(e){feedback.replaceChildren(notice(e.message,true));}}));
  if(!options.quoteOnly)buttons.append(action('Prepare email draft',()=>{const recipient=d.recipient.trim();if(!/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(recipient)){feedback.replaceChildren(notice('Enter the Finance email address first.',true));return;}const subject=`TADSA ${project.reference} — ${d.purpose==='before_work'?'approval and payment':'final costs and reconciliation'}`;const body=`Please review the Finance pack for project ${project.reference}: ${project.title}.\n\n[Attach the downloaded Finance pack before sending.]\n\nPlease return confirmation and your reference so the project record can be updated.`;const a=node('a');a.href=`mailto:${encodeURIComponent(recipient)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;a.click();feedback.replaceChildren(notice(`If your email app opened, choose ${d.mailbox==='own'?'your own mailbox':d.mailbox} as the sender and attach the downloaded pack. A browser cannot select the From account or attach files automatically.`));}));
- if(includeQuote)buttons.append(action('Download client quote',async()=>{try{const readQuote=async()=>{const p=await request('projects/'+project.id);return Promise.all([p,request('projects/'+p.id+'/lifecycle'),request('business-settings'),request('clients/'+p.clientId)]);};const [snapshot,logo]=await Promise.all([readQuote(),readDocumentLogo()]);const [p,current,business,client]=snapshot;const q=assertCurrentClientQuote(current);if(q.version!==lifecycle.state?.quotes?.at(-1)?.version)throw Error('The quote revision changed. Reopen the project and review the current quote.');const html=clientQuoteDocument(p,current,client,business,undefined,undefined,logo);const after=await readQuote();if(p.version!==current.version||JSON.stringify(snapshot)!==JSON.stringify(after))throw Error('Project changed while preparing the quote. Please download it again.');download(new Blob([html],{type:'text/html'}),safeName(project.reference)+'-quote-'+q.version+'.html');feedback.replaceChildren(notice('Quote downloaded. Open it to review or print to PDF before sharing.'));}catch(e){feedback.replaceChildren(notice(e.message,true));}}));
+ if(includeQuote)quoteButtons.append(action('Download client quote',async()=>{try{const readQuote=async()=>{const p=await request('projects/'+project.id);return Promise.all([p,request('projects/'+p.id+'/lifecycle'),request('business-settings'),request('clients/'+p.clientId)]);};const [snapshot,logo]=await Promise.all([readQuote(),readDocumentLogo()]);const [p,current,business,client]=snapshot;const q=assertCurrentClientQuote(current);if(q.version!==lifecycle.state?.quotes?.at(-1)?.version)throw Error('The quote revision changed. Reopen the project and review the current quote.');const html=clientQuoteDocument(p,current,client,business,undefined,undefined,logo);const after=await readQuote();if(p.version!==current.version||JSON.stringify(snapshot)!==JSON.stringify(after))throw Error('Project changed while preparing the quote. Please download it again.');download(new Blob([html],{type:'text/html'}),safeName(project.reference)+'-quote-'+q.version+'.html');quoteFeedback.replaceChildren(notice('Quote downloaded. Open it to review or print to PDF before sharing.'));}catch(e){quoteFeedback.replaceChildren(notice(e.message,true));}}));
 }
