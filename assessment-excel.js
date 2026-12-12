@@ -39,11 +39,16 @@ export async function assessmentExcelFile(name,details){
  if(!sheet)throw Error(templateError);
  const values={CLIENT:details.client,TECHNICIAN:details.technicians,REFERENCE:details.reference,
   TITLE:details.title,ADDRESS:details.visit,WORK:details.work};
- const lines={4:Math.max(linesAtWidth(values.CLIENT,33),linesAtWidth(values.TECHNICIAN,25),linesAtWidth(values.REFERENCE,14)),
-  5:linesAtWidth(values.TITLE,78),6:linesAtWidth(values.ADDRESS,83),8:linesAtWidth(values.WORK,83)};
+ const lines={3:Math.max(linesAtWidth(values.TECHNICIAN,28),linesAtWidth(values.REFERENCE,9)),
+  5:linesAtWidth(values.CLIENT,53),8:linesAtWidth('Project: '+values.TITLE,67),
+  9:linesAtWidth('Visit: '+values.ADDRESS,67),10:linesAtWidth('Work requested: '+values.WORK,67)};
  const used=new Set();
  sheet.data=decoder.decode(sheet.data)
-  .replace(/(<x:row r="(4|5|6|8)" ht=")([\d.]+)/g,(_,start,row,original)=>start+Math.min(409,Math.max(Number(original),18*lines[row])))
+  .replace(/<row\b[^>]*>/g,tag=>{
+   const row=tag.match(/\br="(\d+)"/)?.[1];
+   if(!Object.hasOwn(lines,row))return tag;
+   return tag.replace(/\bht="[\d.]+"/,'ht="'+Math.min(409,18*lines[row])+'"');
+  })
   .replace(/\{\{([A-Z]+)\}\}/g,(_,key)=>{
    if(!Object.hasOwn(values,key))throw Error(templateError);
    used.add(key);

@@ -1,5 +1,6 @@
 import {showMail} from './mail-draft.js';
 import {node,action,field,notice,request,downloadProjectFile} from './project-care.js';
+import {savedAssessmentReport} from './assessment-pack-model.js';
 import {residentialAddressText} from './client-address.js';
 import {awaitingAssessmentReport,hasMemberCosts,lifecycleGate,lifecycleCostLabels,missingQuoteProgrammeMessage,missingQuoteScopeMessage,quoteRevisionProgramme,quoteRevisionScope} from './lifecycle-model.js';
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -269,7 +270,11 @@ export function assessmentRequestDocument(project,current,client,details={},bran
  const s=current.state;
  if(current.workGate?.reasons?.some(reason=>/hold|stop/i.test(reason)))throw Error('Resolve the project hold or client stop before preparing an assessment request.');
  if(project.status==='closed'||!awaitingAssessmentReport(s))throw Error('An assessment request is available only while a required assessment is awaiting findings.');
- return htmlDocument('Assessment Request — '+project.reference,'<p><strong>DRAFT · Fictional development data · Review before sharing</strong></p>'+requestContext(project,client,details)+record('Assessment decision reason',s.assessmentDecision.reason)+record('Instructions to the technical member',details.assessmentInstructions||'Confirm the visit arrangements with the office and client. Return the assessment findings to the office; do not purchase or build from this assessment request.')+'<h2>Report to return</h2><p>Send the office a separate assessment report covering feasibility, safety and engineering needs, with estimated hours and costs for parts, travel, consumables and other items. Keep that report in Project files and record the findings before preparing a quote.</p><p>This request is for assessment only. It does not authorise fabrication, purchasing, building or other technical work. Confirm client consent and arrangements before any visit; recheck the live project for a later hold or client stop. Preparing this document does not send it or record acceptance.</p>',brand);
+ const title=details.programme==='FW'?'Assessment request · technician cover note':'Assessment Request';
+ const reportInstructions=details.clinicForm
+  ?'Return the completed Freedom Wheels clinic form to the project manager. Attach any requested findings, safety considerations or estimates for hours, parts, travel and other costs on a separate sheet or workbook.'
+  :'Send the office a separate assessment report covering feasibility, safety and engineering needs, with estimated hours and costs for parts, travel, consumables and other items.';
+ return htmlDocument(title+' — '+project.reference,'<p><strong>DRAFT · Fictional development data · Review before sharing</strong></p>'+requestContext(project,client,details)+record('Assessment decision reason',s.assessmentDecision.reason)+record('Instructions to the technical member',details.assessmentInstructions||'Confirm the visit arrangements with the office and client. Return the assessment findings to the office; do not purchase or build from this assessment request.')+'<h2>Report to return</h2><p>'+reportInstructions+' Keep that report in Project files and record the findings before preparing a quote.</p><p>This request is for assessment only. It does not authorise fabrication, purchasing, building or other technical work. Confirm client consent and arrangements before any visit; recheck the live project for a later hold or client stop. Preparing this document does not send it or record acceptance.</p>',brand);
 }
 function workRequestApproval(state,prepared){
  const accepted=state.acceptance;
@@ -359,7 +364,7 @@ export function projectDocumentAvailability(project,current,details={}){
  return reasons;
 }
 export function renderFinancePack(parent,project,lifecycle,options={}){
- const availability=options.library?projectDocumentAvailability(project,lifecycle,options.adminDetails):null;
+ const availability=options.quoteOnly?null:projectDocumentAvailability(project,lifecycle,options.adminDetails);
  const quoteUnavailable=availability?.quote??clientQuoteUnavailableReason(lifecycle);
  const includeQuote=!quoteUnavailable;
  const section=node(options.quoteOnly||options.expanded?'section':'details',null,options.library?'document-catalogue':'care-details');
@@ -371,7 +376,7 @@ export function renderFinancePack(parent,project,lifecycle,options={}){
   const list=node('dl',null,'project-document-list');
   const documents=[
    ['cover','Enquiry / project cover sheet','Project and client details.'],
-   ['assessment','Assessment Request','Prepare the request and report form for the technical member.'],
+   ['assessment','Assessment documents',options.adminDetails?.programme==='FW'?'Technician cover note and Freedom Wheels clinic form or another selected report.':'Assessment request and report form for the technical member.'],
    ['task','Work Request','Includes the customer acceptance page.'],
    ['quote','Client quote','Download the reviewed quote or prepare its email.'],
    ['cost','Actual cost return','Print the recorded return and any available cost summary.']
@@ -381,6 +386,15 @@ export function renderFinancePack(parent,project,lifecycle,options={}){
    row.append(node('dt',title),node('dd',availability[kind]||description,'document-row-description'),actions);
    libraryActions[kind]=actions;
    list.append(row);
+  }
+  const pack=lifecycle.state?.assessmentPack;
+  const savedForm=options.assessmentFiles?.items.find(file=>file.id===pack?.reportFileId);
+  if(savedForm){
+   const feedback=node('div'),{label}=savedAssessmentReport(pack,savedForm);
+   libraryActions.assessment.append(action('Download saved '+label,async()=>{
+    try{await downloadProjectFile(project.id,savedForm.id,savedForm.name);feedback.replaceChildren();}
+    catch(error){feedback.replaceChildren(notice(error.message,true));}
+   }),feedback);
   }
   section.append(list);
  }

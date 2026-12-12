@@ -1,32 +1,33 @@
 import {showMail} from './mail-draft.js';
-import {node,action,field,editor,link,notice,request,downloadProjectFile} from './project-care.js';
+import {node,action,field,editor,link,notice,request,downloadBlob,downloadProjectFile} from './project-care.js';
 import {assessmentRequestDocument,assertStableDocumentSnapshot} from './finance-pack.js';
 import {assessmentWordFile,requestParagraphs} from './assessment-word.js';
 import {assessmentExcelFile} from './assessment-excel.js';
-import {freedomWheelsPeople,freedomWheelsAssessmentFile} from './freedom-wheels-assessment.js';
+import {freedomWheelsAssessmentFile} from './freedom-wheels-assessment.js';
+import {assessmentForms,readAssessmentForm,usesSampleForms} from './assessment-templates.js';
 import {projectMatchLocation} from './technician-location-model.js';
 import {referralAssessmentInstructions} from './website-referral.js';
 import {residentialAddressText} from './client-address.js';
+import {savedAssessmentReport} from './assessment-pack-model.js';
 
-const defaultInstructions='Where the referrer is arranging the visit, they will contact you to agree a time. Otherwise, confirm arrangements with the project manager. Please record your findings, risks and estimates in the assessment report and return it to the project manager.';
+const visitInstructions='Where the referrer is arranging the visit, they will contact you to agree a time. Otherwise, confirm arrangements with the project manager.';
+const defaultInstructions=visitInstructions+' Please record your findings, risks and estimates in the assessment report and return it to the project manager.';
+const defaultClinicInstructions=visitInstructions+' Please complete the selected form after the visit and return it to the project manager.';
 const singleEmail=value=>typeof value==='string'&&value.length<=254&&/^[^\s@<>,;?&#]+@[^\s@<>,;?&#]+\.[^\s@<>,;?&#]+$/.test(value);
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Australia/Adelaide'}).format(new Date());
 const held=current=>current.workGate?.reasons?.some(reason=>/hold|stop/i.test(reason));
 
-async function readContext(id,includeFitting=false){
+async function readContext(id,requireClinic=false){
  const project=await request('projects/'+id);
  const context=await Promise.all([project,request('projects/'+id+'/lifecycle'),request('clients/'+project.clientId),request('projects/'+id+'/admin-details'),request('projects/'+id+'/location'),request('business-settings')]);
- if(includeFitting){
-  if(context[3].programme!=='FW')throw Error('The project programme changed. Reopen the assessment and review the report form.');
-  context.push(await freedomWheelsPeople(project,context[2],request));
- }
+ if(requireClinic&&context[3].programme!=='FW')throw Error('The project programme changed. Reopen the assessment and review the report form.');
  return context;
 }
-function documentContent(context,instructions){
+function documentContent(context,instructions,clinicForm=false){
  const [project,current,client,details,location,business]=context;
  const target=projectMatchLocation({location:location.address,suburb:location.suburb,postcode:location.postcode,geocode:location.geocode},client.details);
  const visit=target.source==='client-residential'?residentialAddressText(client.details):[target.address,target.suburb,target.postcode&&!String(target.address).includes(target.postcode)?target.postcode:''].filter(Boolean).join(', ');
- const html=assessmentRequestDocument(project,current,client,{...details,assessmentInstructions:instructions,assessmentVisitAddress:visit},{business});
+ const html=assessmentRequestDocument(project,current,client,{...details,clinicForm,assessmentInstructions:instructions,assessmentVisitAddress:visit},{business});
  const team=project.relationships.filter(r=>r.role==='Technician').map(r=>r.name).join(', ');
  return {requestRows:requestParagraphs(html),reportDetails:{reference:String(project.reference),title:project.title,
   client:client.person?.name||project.clientName,technicians:team||'To be confirmed',visit:visit||'Visit address to be confirmed',work:project.summary||'To be confirmed'}};
@@ -40,45 +41,95 @@ function previewRows(panel,rows,close){
  panel.append(action('Back to assessment',close));panel.hidden=false;back.focus();
 }
 
-function renderPreparation(parent,project,current,admin,templates,files){
+function renderPreparation(parent,project,current,admin,templates){
  const path='projects/'+project.id,pack=current.state.assessmentPack;
- const latest=templates.items[0];
- const isFW=admin.programme==='FW',savedReport=files.items.find(file=>file.id===pack?.reportFileId);
- const initial={version:current.version,instructions:admin.assessmentInstructions||pack?.instructions||referralAssessmentInstructions(admin.websiteReferral?.answers)||defaultInstructions,
-  reportTemplateRevision:latest&&pack?.reportTemplateRevision?String(latest.revision):isFW&&!savedReport?.name.toLowerCase().endsWith('.xlsx')?'fw':'0'};
+ const isFW=admin.programme==='FW';
+ const forms=(isFW?['clinic','general']:['general']).map(slot=>{
+  const file=templates[slot].items[0];
+  const value=slot==='clinic'?(file?'clinic:'+file.revision:'fw'):String(file?.revision??0);
+  const label=file?assessmentForms[slot].title+' · '+file.name+' · revision '+file.revision:
+   slot==='clinic'?(usesSampleForms()?'Sample clinic form (Word)':'Freedom Wheels clinic form · TADSA blank (Word)'):
+   (usesSampleForms()?'Sample Excel assessment':'CRM Excel report')+' · filled in with this client and project';
+  return {slot,file,value,label};
+ });
+ if(templates.general.version>0)forms.push({
+  slot:'general',value:'0',label:(usesSampleForms()?'Sample Excel assessment':'Supplied Excel workbook')+' · filled in with this client and project',
+  reportTemplateVersion:templates.general.version
+ });
+ const selectedForm=value=>{
+  const selected=forms.find(item=>item.value===value);
+  if(!selected)throw Error('The available form has changed. Review the current form before saving.');
+  return selected;
+ };
+ const initial={version:current.version,instructions:admin.assessmentInstructions||pack?.instructions||referralAssessmentInstructions(admin.websiteReferral?.answers)||(isFW?defaultClinicInstructions:defaultInstructions),
+  reportTemplateRevision:forms[0].value};
  const preview=node('article',null,'panel assessment-preview');preview.hidden=true;
  let previewContext;
  editor(parent,'assessment-pack/'+project.id,initial,'Prepare the assessment documents',(form,d)=>{
   if(pack)form.append(node('p','Save revised instructions to create a new document set. Record sending again when you send the new files.','field-help'));
   const instructions=field(form,'Instructions to the technical member',d,'instructions','textarea');instructions.required=true;instructions.maxLength=2000;
-  const choices=[['0','CRM Excel report · filled in with this client and project']];
-  if(isFW)choices.unshift(['fw','Freedom Wheels clinic assessment · editable Word form']);
-  if(latest)choices.push([String(latest.revision),latest.name+' · TADSA blank, revision '+latest.revision]);
-  field(form,'Report form to send',d,'reportTemplateRevision','text',choices);
-  form.append(node('p',(isFW?'The Freedom Wheels form includes the clinic details and bike or trike fitting options. ':'')+'The Excel report includes the work and estimate sections.'+(latest?' TADSA’s uploaded blank is supplied as saved.':''),'field-help'));
+  const choices=forms.map(item=>[item.value,item.label]);
+  const reportChoice=field(form,'Report form to send',d,'reportTemplateRevision','text',choices);
+  reportChoice.required=true;
+  const formHelp=node('p',null,'field-help');
+  form.append(formHelp);
   if(admin.documentFolderUrl){const a=node('a','Open project SharePoint folder');a.href=admin.documentFolderUrl;a.target='_blank';a.rel='noopener noreferrer';form.append(a);}
   let previewAttempt=0;
+  const message=node('div');
   instructions.addEventListener('input',()=>{previewAttempt++;preview.hidden=true;});
-  const message=node('div');const view=action('Preview assessment request',async()=>{
+  const view=action(isFW?'Preview technician cover note':'Preview assessment request',async()=>{
    const attempt=++previewAttempt;
    try{if(!instructions.reportValidity())return;const before=await readContext(project.id);
     if(attempt!==previewAttempt||!form.isConnected)return;
     assertStableDocumentSnapshot(before,before);
-    const content=documentContent(before,d.instructions);previewContext=before;
+    const content=documentContent(before,d.instructions,selectedForm(reportChoice.value).slot==='clinic');previewContext=before;
     previewRows(preview,content.requestRows,()=>{preview.hidden=true;view.focus();});message.replaceChildren();
    }catch(error){if(attempt===previewAttempt)message.replaceChildren(notice(error.message,true));}
   });
-  form.append(view,message,preview);
+  const reviewActions=node('div',null,'actions');
+  reviewActions.append(view);
+  const reviewForm=action('Download form for review',async()=>{
+    const attempt=++previewAttempt;
+    try{
+     const selected=selectedForm(reportChoice.value);
+     if(selected.slot==='general'&&!selected.file){
+      const before=await readContext(project.id);
+      const {reportDetails}=documentContent(before,d.instructions);
+      const file=await assessmentExcelFile(project.reference+'-assessment-report.xlsx',reportDetails);
+      assertStableDocumentSnapshot(before,await readContext(project.id));
+      if(attempt!==previewAttempt||!form.isConnected)return;
+      downloadBlob(new Blob([Uint8Array.from(atob(file.dataBase64),c=>c.charCodeAt(0))],{type:file.mime}),file.name);
+     }else{
+      const copy=await readAssessmentForm(selected.slot,selected.file);
+      if(attempt!==previewAttempt||!form.isConnected)return;
+      downloadBlob(copy.blob,copy.name);
+     }
+     if(attempt===previewAttempt)message.replaceChildren(notice('Review copy downloaded. Save the assessment documents to keep the set in Project files.'));
+    }catch(error){if(attempt===previewAttempt)message.replaceChildren(notice(error.message,true));}
+  });
+  function showChoice(){
+   const selected=forms.find(item=>item.value===reportChoice.value);
+   reviewForm.disabled=!selected;
+   reviewForm.textContent=selected?.slot==='clinic'?'Download Freedom Wheels clinic form for review':'Download assessment report for review';
+   formHelp.textContent=selected?.slot==='clinic'?'The cover note contains the visit instructions. Return the completed clinic form with any requested estimate.':
+    selected?.file?'The uploaded blank is attached as saved. The cover note contains the project and visit details.':
+    selected?'The Excel report includes the project details and estimate sections.':'Choose the current form to continue.';
+  }
+  reportChoice.addEventListener('change',()=>{previewAttempt++;previewContext=null;preview.hidden=true;message.replaceChildren();showChoice();});
+  showChoice();reviewActions.append(reviewForm);
+  form.append(reviewActions,message,preview);
  },path+'/assessment-pack','POST',async d=>{
-  const fitting=d.reportTemplateRevision==='fw',before=await readContext(project.id,fitting),{requestRows,reportDetails}=documentContent(before,d.instructions);
-  if(previewContext&&JSON.stringify(previewContext)!==JSON.stringify(before.slice(0,6)))throw Error('Project or client details changed since the preview. Preview the assessment request again before saving.');
+  const selected=selectedForm(d.reportTemplateRevision),fitting=selected.slot==='clinic';
+  const before=await readContext(project.id,fitting),{requestRows,reportDetails}=documentContent(before,d.instructions,fitting);
+  if(before[3].programme!==admin.programme)throw Error('The project programme changed. Reopen the assessment and review the form.');
+  if(previewContext&&JSON.stringify(previewContext)!==JSON.stringify(before))throw Error('Project or client details changed since the preview. Preview the assessment request again before saving.');
   const reference=String(project.reference).replace(/[^a-zA-Z\d_-]/g,'_');
-  const reportTemplateRevision=fitting?0:Number(d.reportTemplateRevision);
+  const reportTemplateRevision=selected.file?.revision??0;
   const [requestFile,reportFile]=await Promise.all([assessmentWordFile(reference+'-assessment-request.docx',requestRows),
-   fitting?freedomWheelsAssessmentFile(reference+'-freedom-wheels-assessment.docx',before[0],before[2],before[3].freedomWheels??{},before[6]):
-    reportTemplateRevision===0?assessmentExcelFile(reference+'-assessment-report.xlsx',reportDetails):null]);
+   selected.file?null:fitting?freedomWheelsAssessmentFile():assessmentExcelFile(reference+'-assessment-report.xlsx',reportDetails)]);
   assertStableDocumentSnapshot(before,await readContext(project.id,fitting));
-  return {requestId:d.requestId,version:d.version,instructions:d.instructions,reportTemplateRevision,requestFile,reportFile};
+  return {requestId:d.requestId,version:d.version,instructions:d.instructions,reportTemplateSlot:selected.slot,reportTemplateRevision,
+   ...(selected.reportTemplateVersion?{reportTemplateVersion:selected.reportTemplateVersion}:{}),requestFile,reportFile};
  },{saveLabel:'Save assessment documents to Project files',async reviewConflict(){
   const latest=await request(path+'/lifecycle');
   return {version:latest.version,canKeep:false,message:'The project or report template changed. Review the latest saved documents and instructions before preparing a new copy.'};
@@ -124,7 +175,7 @@ function assessmentDisclosure(label){
  return details;
 }
 
-function renderDispatch(parent,support,project,current,client,files,options){
+function renderDispatch(parent,support,project,current,client,files,options,isFW){
  const state=current.state,pack=state.assessmentPack;if(!pack)return;
  const requestFile=files.items.find(f=>f.id===pack.requestFileId),reportFile=files.items.find(f=>f.id===pack.reportFileId);
  const alreadySent=state.assessmentDispatch?.requestFileId===pack.requestFileId;
@@ -140,9 +191,13 @@ function renderDispatch(parent,support,project,current,client,files,options){
  }
  const feedback=node('div'),bar=node('div',null,'actions');
  const fileButton=(label,file)=>action(label,async()=>{try{await downloadProjectFile(project.id,file.id,file.name);}catch(e){feedback.replaceChildren(notice(e.message,true));}});
- bar.append(fileButton('Download assessment request',requestFile),fileButton('Download assessment report form',reportFile));
+ const {label:reportLabel,kind:reportKind}=savedAssessmentReport(pack,reportFile);
+ const namedClinic=reportKind==='clinic'||reportKind==='earlier-clinic';
+ const coverLabel=isFW||namedClinic?'technician cover note':'assessment request';
+ bar.append(fileButton('Download '+coverLabel,requestFile),fileButton('Download '+(isFW||namedClinic?reportLabel:'assessment report form'),reportFile));
  box.append(node('p','Download both files to attach to the technician’s email.'),bar,feedback);
- if(pack.reportTemplateRevision===0&&reportFile.name.toLowerCase().endsWith('.docx')&&!reportFile.name.toLowerCase().endsWith('-freedom-wheels-assessment.docx')&&!held(current))box.append(node('p','This saved pack has the earlier Word report. Saving a new pack creates the selected report and requires a new send confirmation.','field-help'));
+ if(!held(current)&&reportKind==='earlier-clinic'&&isFW)box.append(node('p','This set contains an earlier form. To use the current clinic form, open Amend documents or arrange the visit and save a new set.','field-help'));
+ else if(!held(current)&&!namedClinic&&pack.reportTemplateRevision===0&&reportFile.name.toLowerCase().endsWith('.docx'))box.append(node('p','This saved pack has the earlier Word report. Saving a new pack creates the selected report and requires a new send confirmation.','field-help'));
  if(held(current))return;
  const team=project.relationships.filter(r=>r.role==='Technician'&&r.type==='person');
  if(!team.length){box.append(link('Assign a technician to prepare the emails','coordination/'+project.id));return;}
@@ -151,8 +206,10 @@ function renderDispatch(parent,support,project,current,client,files,options){
  const mail=node('div');
  const prepareEmail=action('Prepare technician email',async()=>{const ticket=++techDraft;try{
   const person=tech.read();await checkCurrent(person);if(ticket!==techDraft)return;
-  const nextStep='Attach the request and report form before sending.'+(alreadySent?'':' Then record the send below.');
-  showMail(mail,person.email,'Assessment request · TADSA '+project.reference,'Hi '+person.name+',\n\nPlease see the attached assessment request and report form for project '+project.reference+'. Please complete the report after the visit and return it to the project manager.\n\nThanks',nextStep,()=>checkCurrent(person),()=>ticket===techDraft,'assessment',prepareEmail);
+  const attachments=isFW||namedClinic?coverLabel+' and '+reportLabel:'request and report form';
+  const nextStep='Attach the '+attachments+' before sending.'+(alreadySent?'':' Then record the send below.');
+  const returnInstructions=reportKind==='clinic'?'Please return the completed clinic form to the project manager, with any requested estimate on a separate sheet or workbook.':'Please complete the report after the visit and return it to the project manager.';
+  showMail(mail,person.email,'Assessment request · TADSA '+project.reference,'Hi '+person.name+',\n\nPlease see the attached '+(isFW||namedClinic?attachments:'assessment request and report form')+' for project '+project.reference+'. '+returnInstructions+'\n\nThanks',nextStep,()=>checkCurrent(person),()=>ticket===techDraft,'assessment',prepareEmail);
  }catch(e){if(ticket===techDraft)mail.replaceChildren(notice(e.message,true));}});
  if(!alreadySent){
   prepareEmail.dataset.actionStyle='primary';
@@ -206,16 +263,22 @@ function renderDispatch(parent,support,project,current,client,files,options){
 export async function renderAssessmentWorkspace(parent,project,current,options={}){
  const slot=node('div',null,'assessment-workspace');parent.append(slot);
  try{
-  const [client,admin,templates,files]=await Promise.all([request('clients/'+project.clientId),options.adminDetails??request('projects/'+project.id+'/admin-details'),request('assessment-templates'),request('projects/'+project.id+'/attachments')]);
+  const [client,admin,files]=await Promise.all([request('clients/'+project.clientId),options.adminDetails??request('projects/'+project.id+'/admin-details'),request('projects/'+project.id+'/attachments')]);
+  async function prepare(target){
+   try{
+    const [general,clinic]=await Promise.all([request(assessmentForms.general.path),admin.programme==='FW'?request(assessmentForms.clinic.path):null]);
+    renderPreparation(target,project,current,admin,{general,clinic});
+   }catch{target.append(notice('The current assessment forms could not be loaded. Reopen the workflow to try again.',true));}
+  }
   if(held(current))slot.append(notice('Resume the assessment before preparing documents or recording dispatch.'));
   if(!current.state.assessmentPack){
-   if(!held(current))renderPreparation(slot,project,current,admin,templates,files);
+   if(!held(current))await prepare(slot);
    return;
   }
   const support=assessmentDisclosure(held(current)?'Project files':'Amend documents or arrange the visit');
   support.classList.add('workflow-supporting-actions');
-  renderDispatch(slot,support,project,current,client,files,options);
-  if(!held(current))renderPreparation(support,project,current,admin,templates,files);
+  renderDispatch(slot,support,project,current,client,files,options,admin.programme==='FW');
+  if(!held(current))await prepare(support);
   if(support.children.length>1)slot.append(support);
  }catch(e){slot.append(notice('The assessment documents could not be loaded. '+e.message,true));}
 }

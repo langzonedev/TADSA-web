@@ -11,7 +11,7 @@ async function selectionRequest(path,signal){
  if(!response.ok)throw Object.assign(Error(value.error||'Selection search failed.'),{status:response.status});return value;
 }
 let pickerSequence=0;
-export function createRecordPicker({label,kind,role='',status='active',selectedId='',onChange=()=>{},request=selectionRequest,required=false,name='',debounceMs=250,acceptItem=()=>true}){
+export function createRecordPicker({label,kind,role='',status='active',selectedId='',onChange=()=>{},request=selectionRequest,required=false,name='',debounceMs=250,acceptItem=()=>true,showInitialResults=true}){
  const node=(tag,text)=>{const element=document.createElement(tag);if(text!==undefined)element.textContent=text;return element;};
  const element=node('div');element.className='workflow-field record-picker';
  const searchLabel=node('label'),search=node('input');search.type='search';search.maxLength=100;search.autocomplete='off';search.placeholder='Type a name, reference or contact detail';search.setAttribute('aria-label','Search '+label);
@@ -49,8 +49,8 @@ export function createRecordPicker({label,kind,role='',status='active',selectedI
   }catch(error){if(disposed||current!==generation||error.name==='AbortError')return;message.textContent=error.message+' Your selected record is retained. Press Enter in the search field to retry.';}
   finally{if(!disposed&&current===generation){loading=false;select.disabled=disabled;more.disabled=disabled;}}
  }
- async function setValue(id){
-  cancelSearch();activeId='';selected=id||'';pinned=items.get(selected)??null;open=!selected;editing=false;query='';identityController?.abort();identityController=new AbortController();const current=++identityGeneration;render();if(!selected){message.textContent='';return;}
+ async function setValue(id,openEmpty=true){
+  cancelSearch();activeId='';selected=id||'';pinned=items.get(selected)??null;open=!selected&&openEmpty;editing=false;query='';identityController?.abort();identityController=new AbortController();const current=++identityGeneration;render();if(!selected){message.textContent='';return;}
   try{const result=await request('selections/'+kind+'/'+encodeURIComponent(selected),AbortSignal.any([identityController.signal,AbortSignal.timeout(12000)]));if(disposed||current!==identityGeneration)return;pinned=result.item;render();}
   catch(error){if(disposed||current!==identityGeneration||error.name==='AbortError')return;message.textContent='Selected record could not be loaded. '+error.message;}
  }
@@ -94,6 +94,6 @@ export function createRecordPicker({label,kind,role='',status='active',selectedI
  element.addEventListener('focusout',event=>{if(!element.contains?.(event.relatedTarget)){close();}});
  clear.addEventListener('click',()=>{if(disabled||disposed)return;void setValue('');onChange('',null);focusField();void load();});
  more.addEventListener('click',()=>{if(!loading&&!disabled)void load(true);});
- render();const ready=Promise.all([setValue(selectedId),load()]);
+ const ready=Promise.all([setValue(selectedId,showInitialResults),showInitialResults?load():null]);
  const picker={element,search,select,ready,setValue,reload:()=>load(),setDisabled(value){disabled=!!value;render();},destroy(){disposed=true;cancelSearch();clearTimeout(guardTimer);clickGuard?.abort();identityController?.abort();identityGeneration++;}};element.recordPicker=picker;return picker;
 }

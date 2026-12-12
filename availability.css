@@ -1,49 +1,62 @@
-/* Status colour describes availability; the outline describes selection. */
-html body main#content .availability-workspace .availability-status-controls{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 6px}
-html body main#content .availability-workspace button.availability-status{min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;font-weight:700;box-shadow:none}
-html body main#content .availability-workspace button.availability-status[aria-pressed=true]{outline:2px solid var(--accent);outline-offset:2px}
-html body main#content .availability-workspace button.availability-status:disabled{opacity:.5;cursor:not-allowed}
-html body main#content .availability-workspace .availability-cell:is(.range-selected,[aria-pressed=true]){box-shadow:inset 0 0 0 2px #5365c7;outline:0}
+/* Keep the controls mounted while the operator works across the calendar. */
+.availability-workspace .availability-controls{margin-block:8px;gap:8px}
+.availability-workspace .availability-editor{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding:10px 12px;margin:8px 0;border:1px solid var(--line);border-radius:8px;background:var(--paper)}
+.availability-selection-help{margin:0;min-height:1.5em;font-weight:600;overflow-wrap:anywhere}
+.availability-status-controls,.availability-sections,.availability-batch-bar{display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+html body main#content .availability-workspace button.availability-status{min-height:44px;padding:6px 12px;border:1px solid var(--line);border-radius:8px;font-weight:700;box-shadow:none}
+html body main#content .availability-workspace button.availability-status[aria-pressed=true]{outline:2px solid var(--accent);outline-offset:1px}
+html body main#content .availability-workspace button.availability-status:disabled{opacity:.55}
+.availability-detail-fields{display:grid;grid-template-columns:minmax(9rem,12rem) minmax(9rem,12rem) minmax(10rem,1fr);gap:8px;min-width:0}
+.availability-detail-fields .workflow-field{min-width:0;margin:0}
+.availability-detail-fields input{width:100%;min-width:0}
+.availability-batch-bar{margin-block:8px;column-gap:12px;min-height:48px}
+.availability-batch-status{margin:0;flex:1;min-width:9rem;font-size:.92rem;color:var(--muted)}
+.availability-batch-bar>button[aria-disabled=true]{opacity:.65;cursor:default}
+.availability-sections [aria-selected=true]{border-color:var(--accent);box-shadow:inset 0 -3px var(--accent);font-weight:700}
+.availability-workspace .availability-review[hidden],.availability-workspace .availability-timeline[hidden]{display:none}
+.availability-review{padding:12px 16px;border:1px solid var(--line);border-radius:8px;background:var(--paper)}
+.availability-review>h2{margin:0;font-size:1.2rem}
+.availability-review>button{margin:6px 8px 0 0}
+.availability-change-list{list-style:none;margin:0;padding:0}
+.availability-change-list>li{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--line)}
+.availability-change-description{flex:1 1 240px;min-width:0;overflow-wrap:anywhere}
+.availability-change-description>span,.availability-change-description>strong{display:block}
+.availability-guide{margin-block:8px}
 html body main#content .availability-workspace :is(button.availability-cell,button.availability-status).available{background:#eaf3df;color:#30541d}
 html body main#content .availability-workspace :is(button.availability-cell,button.availability-status).limited{background:#fff2ce;color:#775000}
 html body main#content .availability-workspace :is(button.availability-cell,button.availability-status).unavailable{background:#f9e2e3;color:#842f38}
 html body main#content .availability-workspace :is(button.availability-cell,button.availability-status).unknown{background:var(--paper);color:var(--muted)}
-html body main#content .availability-workspace .availability-cell.availability-draft{outline:2px dashed #5365c7;outline-offset:-5px}
 html[data-theme=dark] body main#content .availability-workspace :is(button.availability-cell,button.availability-status).available{background:#233e2d;color:#cbeeb6}
 html[data-theme=dark] body main#content .availability-workspace :is(button.availability-cell,button.availability-status).limited{background:#44391f;color:#ffe3a0}
 html[data-theme=dark] body main#content .availability-workspace :is(button.availability-cell,button.availability-status).unavailable{background:#48282f;color:#ffd0d6}
 html[data-theme=dark] body main#content .availability-workspace :is(button.availability-cell,button.availability-status).unknown{background:var(--surface);color:var(--muted)}
+html body main#content .availability-workspace .availability-cell:is(.range-selected,[aria-pressed=true]){box-shadow:inset 0 0 0 2px #5365c7;outline:0}
+html body main#content .availability-workspace .availability-cell.availability-draft{outline:2px dashed #5365c7;outline-offset:-5px}
 html[data-theme=dark] body main#content .availability-workspace .availability-cell:is(.range-selected,[aria-pressed=true]){box-shadow:inset 0 0 0 2px #a4b0ff}
 html[data-theme=dark] body main#content .availability-workspace .availability-cell.availability-draft{outline-color:#a4b0ff}
 html body main#content .availability-workspace .availability-cell:focus-visible{outline:3px solid var(--accent);outline-offset:-5px}
-.availability-selection-help{margin:6px 0 10px;font-size:.9rem;min-height:1.5em;color:var(--muted)}
-.availability-editor{margin:0 0 14px;padding:12px 14px;border:1px solid var(--line);border-radius:8px;background:var(--paper);display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;scroll-margin-top:12px}
-.availability-editor:empty{display:none}
-.availability-editor>h2{font-size:1rem;margin:0;flex:1 1 250px}
-.availability-editor>button{margin:0}
-.availability-editor>.workflow-panel{flex:1 1 100%;padding:0;border:0;box-shadow:none;margin:0;background:transparent}
-.availability-editor .form-grid{display:flex;align-items:start;flex-wrap:wrap;gap:8px;margin:0}
-.availability-date-details{flex:1 1 230px}
-.availability-date-details>summary{cursor:pointer;min-height:44px;padding:10px 0;font-weight:600}
-.availability-date-details[open]{flex-basis:100%}
-.availability-detail-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-.availability-detail-fields>.field-help,.availability-detail-fields>label:has(textarea){grid-column:1/-1}
-.availability-editor .form-grid>.actions{margin:0;padding:0;border:0;display:flex;flex-wrap:wrap;gap:8px}
-.availability-editor .form-grid>div:empty{display:none}
-.availability-editor .form-grid>div:not(.actions):not(:empty){flex-basis:100%}
-/* Keep the current selection, status and save controls together above the grid. */
-html body main#content .availability-workspace .availability-controls{margin-block:8px;gap:8px}
-html body main#content .availability-workspace .availability-editor{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,420px);align-items:start;margin:8px 0;padding:10px 12px;gap:4px 14px}
-html body main#content .availability-workspace .availability-editor>h2{align-self:center;margin:0;overflow-wrap:anywhere}
-html body main#content .availability-workspace .availability-editor>button{justify-self:end;margin:0}
-.availability-editor>.availability-status-area{grid-column:1;grid-row:2;min-width:0}
-html body main#content .availability-workspace .availability-editor>.workflow-panel{grid-column:2;grid-row:2;margin:0;min-width:0}
-html body main#content .availability-workspace .availability-status-controls{margin:4px 0;gap:6px}
-html body main#content .availability-workspace .availability-selection-help{margin:4px 0;min-height:0;line-height:1.45}
-.availability-editor .draft-form-state{margin:0;flex-basis:100%}
-.availability-workspace .availability-help{margin-block:8px}
-.availability-workspace .availability-help>summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:600}
 @media(min-width:1101px){html body main#content .availability-workspace>.breadcrumb{float:right;display:inline-flex;align-items:center;min-height:44px;margin:0 0 0 16px}}
-@media(max-width:1100px){html body main#content .availability-workspace .availability-editor{grid-template-columns:minmax(0,1fr)}.availability-editor>.availability-status-area,html body main#content .availability-workspace .availability-editor>.workflow-panel{grid-column:1;grid-row:auto}html body main#content .availability-workspace .availability-editor>button{grid-column:1;justify-self:start}}
-@media(max-width:700px){.availability-detail-fields{grid-template-columns:1fr}.availability-status-controls{gap:6px}.availability-editor .form-grid>.actions{width:100%}.availability-editor{padding:10px}.availability-editor>h2{flex-basis:100%}}
-@media print{.availability-status-controls,.availability-selection-help{display:none!important}}
+@media(min-width:1200px){.availability-workspace .availability-editor{grid-template-columns:minmax(15rem,auto) minmax(0,1fr);align-items:center}.availability-detail-fields{grid-column:1/-1}}
+@media(max-width:700px){
+ .availability-workspace .availability-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px 8px}
+ .availability-controls .workflow-field{min-width:0}
+ .availability-controls select,.availability-controls input{min-width:0;width:100%}
+ .availability-controls>label:nth-of-type(1){grid-area:1/1}
+ .availability-controls>label:nth-of-type(2){grid-area:1/2}
+ .availability-controls>label:nth-of-type(3){grid-area:2/1}
+ .availability-controls>button:last-child{grid-area:2/2;align-self:end}
+ .availability-controls>.availability-period-controls{grid-area:3/1/4/3;border:0;padding:0;gap:5px}
+ .availability-period-controls>button{flex:1}
+ .availability-controls>button:not(:last-child){grid-column:1/-1}
+ .availability-workspace .availability-editor{padding:6px 8px;gap:3px}
+ .availability-dates-panel{padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--paper)}
+ .availability-detail-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .availability-detail-fields>label:last-child{grid-column:1/-1}
+ .availability-batch-bar{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px}
+ .availability-sections{grid-column:1/-1;display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:4px}
+ .availability-sections>button{min-height:44px;padding:6px}
+ .availability-batch-status{min-width:0}
+ .availability-status-controls{gap:4px}
+ html body main#content .availability-workspace button.availability-status{padding:5px 8px}
+}
+@media print{.availability-editor,.availability-batch-bar,.availability-guide{display:none!important}}

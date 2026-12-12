@@ -108,9 +108,13 @@ export async function validateBackup(input){
    if(action!=='assessmentPackPrepared')continue;
    const files=raw.attachments?.[id]??[],request=files.find(f=>f.id===data.requestFileId&&!f.removed),report=files.find(f=>f.id===data.reportFileId&&!f.removed);
    if(request?.mime!==assessmentDocx||!report)invalid('a saved assessment document is missing or has an incorrect type.');
-   if(data.reportTemplateRevision===0){if(![assessmentDocx,assessmentXlsx].includes(report.mime))invalid('invalid generated assessment report type.');}
+   if(data.reportTemplateRevision===0){
+    const allowed=data.reportTemplateSlot==='clinic'?[assessmentDocx]:data.reportTemplateSlot==='general'?[assessmentXlsx]:[assessmentDocx,assessmentXlsx];
+    if(!allowed.includes(report.mime))invalid('invalid generated assessment report type.');
+   }
    else{
-    const original=raw.assessmentTemplates?.find(f=>f.revision===data.reportTemplateRevision);
+    const source=data.reportTemplateSlot==='clinic'?raw.clinicAssessmentTemplates:raw.assessmentTemplates;
+    const original=source?.find(f=>f.revision===data.reportTemplateRevision);
     if(!original||original.name!==report.name||original.mime!==report.mime||original.dataBase64!==report.dataBase64)invalid('the assessment report does not match its saved office template revision.');
    }
   }
@@ -119,10 +123,12 @@ export async function validateBackup(input){
   }
   const project=raw.projects.find(p=>p.id===id);if(Boolean(state.closed)!==(project.status==='closed'))invalid('lifecycle closure does not match project status.');}
  for(const [id,value]of Object.entries(raw.credentials??{})){ref('people',id,'Technician credentials');if(value.personId!==id)invalid('credential person does not match its record.');validateCredentials(value);}
- if(raw.assessmentTemplates!==undefined){
-  if(!Array.isArray(raw.assessmentTemplates))invalid('assessment templates must be a list.');
-  for(const [index,file]of raw.assessmentTemplates.entries()){
+ for(const key of ['assessmentTemplates','clinicAssessmentTemplates']){
+  if(raw[key]===undefined)continue;
+  if(!Array.isArray(raw[key]))invalid('assessment templates must be a list.');
+  for(const [index,file]of raw[key].entries()){
    if(!object(file)||file.revision!==index+1||!validInstant(file.createdAt)||typeof file.createdBy!=='string'||!file.createdBy.trim()||!Object.values(assessmentTemplateTypes).includes(file.mime))invalid('invalid assessment template revision.');
+   if(key==='clinicAssessmentTemplates'&&file.mime!==assessmentDocx)invalid('invalid Freedom Wheels clinic form type.');
    await validateDeviceFile({name:file.name,mime:file.mime,dataBase64:file.dataBase64});if(file.size!==atob(file.dataBase64).length)invalid('assessment template size does not match contents.');
   }
  }

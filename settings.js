@@ -2,48 +2,175 @@ import {attachAddressLookup,renderLookupSettings} from './address-lookup.js';
 import {renderUpdates} from './appliance-updates.js';
 import {renderAssessmentTemplateDownloads} from './assessment-templates.js';
 import {node,request,field,editor,action,notice} from './project-care.js';
-import {pendingDrafts} from './draft-review.js';
+import {adminSections} from './admin-sections.js';
 let host;
 export const configureSettings=value=>{host=value;};
 const backupDrafts=new Map();
-let backupsExpanded=false;
+const settingsLoaders=new WeakMap();
+let activeSection='preferences';
 const preferenceKey='tadsa-preferences-v1';
 const money=cents=>new Intl.NumberFormat('en-AU',{style:'currency',currency:'AUD'}).format(cents/100);
 const backupCountLabels={persons:'People',people:'People',clients:'Clients',projects:'Projects',organisations:'Organisations',audit_events:'Project audit history',case_notes:'Case notes',notes:'Case notes',case_invoices:'Draft invoices',invoices:'Draft invoices',invoice_payments:'Recorded receipts',project_attachments:'Project file records',attachments:'Available project files',person_profile_details:'Person details',project_admin_details:'Project administration details',project_feedback:'Feedback entries',invoice_references:'Invoice references'};
-export async function renderSettings(view){
- view.append(node('h1','Settings'),node('p','Manage the workspace rate and make this device comfortable to use.','subtitle'));
- const appearance=node('section',null,'panel workflow-panel');appearance.append(node('h2','Appearance'),node('p','These preferences apply only to this browser. Changes take effect immediately.','field-help'));const form=node('div',null,'form-grid');appearance.append(form);view.append(appearance);
- let saved={};try{saved=JSON.parse(localStorage.getItem(preferenceKey)||'{}')||{};}catch{}
+export async function renderSettings(view) {
+ view.classList.add('admin-workspace');
+ view.append(node('h1','Settings'));
+ const account=await request('auth/status');
+ const manage=!account.configured || account.user?.role==='administrator';
+ const groups=[['preferences','Preferences'],['finance',manage?'Rates & invoicing':'Labour rate']];
+ const updateContent=document.createDocumentFragment();
+ if(manage){
+  groups.push(['templates','Assessment templates'],['backups','Backup & restore']);
+  await renderUpdates(updateContent);
+  if(updateContent.childElementCount)groups.push(['updates','Updates']);
+ }
+ const sections=adminSections(view,'Settings sections',groups,{
+  selected:activeSection,onSelect:key=>{activeSection=key;}
+ });
+ activeSection=sections.selected;
+ const panels=sections.panels;
+ const preferences=node('div',null,'settings-card-grid');
+ panels.get('preferences').append(preferences);
+ renderAppearance(preferences);
+ renderLookupSettings(preferences);
+ const finance=panels.get('finance');
+ const tasks=[loadSettingsPart(finance,async container=>{
+  const settings=await request('settings');
+  if(manage)renderRate(container,settings);
+  else{
+   const panel=node('section',null,'panel admin-card');
+   panel.append(node('h2','Labour rate'),node('strong',money(settings.labourRateCents)+' per hour'),
+    node('p','An account administrator sets the hourly rate for new projects.','field-help'));
+   container.append(panel);
+  }
+ })];
+ if(manage){
+  const templateGrid=node('div',null,'settings-card-grid');
+  panels.get('templates').append(templateGrid);
+  tasks.push(loadSettingsPart(finance,async container=>renderInvoiceSettings(container,await request('business-settings'))),
+   ...['general','clinic'].map(slot=>loadSettingsPart(templateGrid,container=>renderAssessmentTemplateDownloads(container,{manage:true,slot}))),
+   loadSettingsPart(panels.get('backups'),renderBackups));
+  if(panels.has('updates'))panels.get('updates').append(updateContent);
+ }
+ await Promise.all(tasks);
+}
+
+async function loadSettingsPart(parent,renderPart) {
+ // Give each form its place before requests finish, including when one service is unavailable.
+ const container=node('div',null,'settings-part');
+ container.tabIndex=-1;
+ parent.append(container);
+ let revision=0;
+ async function load(){
+  const current=++revision,content=document.createDocumentFragment();
+  try{await renderPart(content);}catch(error){
+   content.replaceChildren(notice(error.message||'Settings could not be loaded.',true),action('Try again',load));
+  }
+  if(current===revision)container.replaceChildren(content);
+ }
+ settingsLoaders.set(container,load);
+ await load();
+}
+
+export function refreshSettingsPart(form) {
+ const container=form?.closest('.settings-part');
+ const load=container?.isConnected && settingsLoaders.get(container);
+ if(!load)return;
+ const key=form.dataset.draftKey;
+ return load().then(()=>{
+  const updated=[...container.querySelectorAll('form')].find(item=>item.dataset.draftKey===key);
+  return updated?.querySelector('button[type=submit]') || container.querySelector('button') || container;
+ });
+}
+
+function renderAppearance(parent) {
+ const section=node('section',null,'panel admin-card');
+ section.append(node('h2','Appearance'));
+ const fields=node('div',null,'admin-fields'),feedback=node('p',null,'field-help');
+ feedback.setAttribute('role','status');
+ section.append(fields,node('p','Theme and animation changes apply immediately in this browser.','field-help'),feedback);
+ parent.append(section);
+ let saved={};
+ try{saved=JSON.parse(localStorage.getItem(preferenceKey)||'{}')||{};}catch{}
  const preferences={theme:['system','light','dark'].includes(saved.theme)?saved.theme:'system',motion:['system','reduced'].includes(saved.motion)?saved.motion:'system'};
- const theme=field(form,'Colour theme',preferences,'theme','text',[['system','Use device setting'],['light','Light'],['dark','Dark']]);
- const motion=field(form,'Animations',preferences,'motion','text',[['system','Respect device preference'],['reduced','Reduce motion']]);
- const feedback=node('p',null,'field-help');feedback.setAttribute('role','status');form.append(feedback);
- const apply=()=>{try{localStorage.setItem(preferenceKey,JSON.stringify(preferences));window.dispatchEvent(new Event('tadsa-preferences'));feedback.textContent='Appearance saved on this device.';}catch{document.documentElement.dataset.theme=preferences.theme==='dark'||preferences.theme==='system'&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';document.documentElement.dataset.motion=preferences.motion==='reduced'||matchMedia('(prefers-reduced-motion: reduce)').matches?'reduced':'standard';feedback.textContent='Appearance changed for this visit. Browser storage could not save the preference.';}};
+ const theme=field(fields,'Colour theme',preferences,'theme','text',[['system','Use device setting'],['light','Light'],['dark','Dark']]);
+ const motion=field(fields,'Animations',preferences,'motion','text',[['system','Respect device preference'],['reduced','Reduce motion']]);
+ function apply(){
+  try{
+   localStorage.setItem(preferenceKey,JSON.stringify(preferences));
+   window.dispatchEvent(new Event('tadsa-preferences'));
+   feedback.textContent='Appearance saved on this device.';
+  }catch{
+   document.documentElement.dataset.theme=preferences.theme==='dark'||preferences.theme==='system'&&matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
+   document.documentElement.dataset.motion=preferences.motion==='reduced'||matchMedia('(prefers-reduced-motion: reduce)').matches?'reduced':'standard';
+   feedback.textContent='Appearance changed for this visit. Browser storage could not save the preference.';
+  }
+ }
  theme.addEventListener('change',apply);motion.addEventListener('change',apply);
- renderLookupSettings(view);
- const settings=await request('settings');
- const account=await request('auth/status');if(account.configured&&account.user?.role!=='administrator'){const readOnly=node('section',null,'panel');readOnly.append(node('h2','Workspace settings'),node('p',money(settings.labourRateCents)+' per hour for new projects'),node('p','An account administrator manages workspace rates, financial settings and backups. Your appearance choices remain available above.'));view.append(readOnly);return;}
- const {form:rateForm}=editor(view,'application-settings',{version:settings.version,rate:(settings.labourRateCents/100).toFixed(2)},'Labour rate',(form,d)=>{form.append(node('strong',money(settings.labourRateCents)+' per hour'),node('p','The default is copied to new projects. Existing projects keep their saved rate; previous invoices remain unchanged. Assessments are free.','field-help'));const rate=field(form,'Hourly labour rate ($ AUD)',d,'rate');rate.inputMode='decimal';rate.required=true;rate.maxLength=9;form.append(node('p','This changes the workspace default for all administrators. It does not reprice existing work.','field-help'));},'settings','PUT',d=>{if(!/^\d+(\.\d{1,2})?$/.test(d.rate))throw Error('Enter a positive dollar amount with up to two decimal places.');const labourRateCents=Math.round(Number(d.rate)*100);if(!Number.isSafeInteger(labourRateCents)||labourRateCents<1||labourRateCents>10000000)throw Error('Enter a rate between $0.01 and $100,000.00.');return {requestId:d.requestId,version:d.version,labourRateCents};});
- const saveButton=rateForm.querySelector('button[type=submit]');saveButton.dataset.label='Save hourly rate';if(!saveButton.textContent.startsWith('Retry'))saveButton.textContent='Save hourly rate';
- if(settings.audit.length){const history=node('details',null,'care-details');history.append(node('summary','Rate change history'));for(const entry of settings.audit){history.append(node('p',`${money(entry.fromRateCents)} → ${money(entry.toRateCents)} · ${new Date(entry.at).toLocaleString('en-AU')} · ${entry.actor}`));}view.append(history);}
- const business=await request('business-settings');
+}
+
+function renderRate(parent,settings) {
+ const initial={version:settings.version,rate:(settings.labourRateCents/100).toFixed(2)};
+ const {box}=editor(parent,'application-settings',initial,'Labour rate',(form,d)=>{
+  const pair=node('div',null,'admin-fields'),current=node('div',null,'workflow-field');
+  current.append(node('span','Current rate','field-label'),node('strong',money(settings.labourRateCents)+' per hour'));
+  pair.append(current);
+  const rate=field(pair,'Hourly labour rate ($ AUD)',d,'rate');
+  rate.inputMode='decimal';rate.required=true;rate.maxLength=9;
+  form.append(pair,node('p','The hourly rate applies to new projects. Existing projects and invoices keep their saved rate. Assessments are free.','field-help'));
+ },'settings','PUT',d=>{
+  if(!/^\d+(\.\d{1,2})?$/.test(d.rate))throw Error('Enter a positive dollar amount with up to two decimal places.');
+  const labourRateCents=Math.round(Number(d.rate)*100);
+  if(!Number.isSafeInteger(labourRateCents)||labourRateCents<1||labourRateCents>10000000)throw Error('Enter a rate between $0.01 and $100,000.00.');
+  return {requestId:d.requestId,version:d.version,labourRateCents};
+ },{saveLabel:'Save hourly rate'});
+ if(settings.audit.length){
+  const history=node('details',null,'care-details');
+  history.append(node('summary','Rate change history'));
+  for(const entry of settings.audit){
+   history.append(node('p',money(entry.fromRateCents)+' → '+money(entry.toRateCents)+' · '+new Date(entry.at).toLocaleString('en-AU')+' · '+entry.actor));
+  }
+  box.append(history);
+ }
+}
+
+function renderInvoiceSettings(parent,business) {
  const initial={...business,issuerName:business.issuerName||'TECHNOLOGY FOR AGEING AND DISABILITY (SA) INC.',abn:business.abn||'90 797 478 904',gstRate:((business.gstRateBps??1000)/100).toFixed(2)};
- const businessSection=node('details',null,'care-details');businessSection.append(node('summary','Invoice issuer and financial details'));view.append(businessSection);
- editor(businessSection,'business-settings',initial,'Invoice issuer',(form,d)=>{field(form,'Legal issuer name',d,'issuerName').required=true;field(form,'ABN',d,'abn');const address=field(form,'Issuer address',d,'address','textarea');attachAddressLookup(address,{draft:d,fields:{street:'address',keys:['address'],elements:{address}}});field(form,'Issuer contact details',d,'contact','textarea');field(form,'Payment terms',d,'paymentTerms','textarea');field(form,'Bank / payment instructions',d,'bankDetails','textarea');field(form,'GST treatment',d,'gstMode','text',[['unconfirmed','Not confirmed'],['not-registered','Not registered — no GST'],['inclusive','Prices include GST'],['exclusive','Add GST to prices']]);const rate=field(form,'GST rate (%)',d,'gstRate');rate.inputMode='decimal';field(form,'I have confirmed the GST treatment for this organisation',d,'gstConfirmed','checkbox');form.append(node('p','The legal name and ABN are prefilled from TADSA’s published financial report. Confirm all financial settings before issuing invoices. Bank details and tax status are not inferred. Saved invoices retain their original snapshot.','field-help'));},'business-settings','PUT',d=>{if(!/^\d+(\.\d{1,2})?$/.test(d.gstRate))throw Error('Enter a GST percentage with up to two decimal places.');const gstRateBps=d.gstMode==='not-registered'?0:Math.round(Number(d.gstRate)*100);return Object.fromEntries(['requestId','version','issuerName','abn','address','contact','paymentTerms','bankDetails','gstMode','gstConfirmed'].map(k=>[k,k==='abn'?d.abn.replace(/\s/g,''):d[k]]).concat([['gstRateBps',gstRateBps]]));});
- await renderAssessmentTemplateDownloads(view,{manage:true});
- await renderBackups(view);
- await renderUpdates(view);
+ editor(parent,'business-settings',initial,'Invoice issuer',(form,d)=>{
+  const issuer=node('div',null,'admin-fields');
+  field(issuer,'Legal issuer name',d,'issuerName').required=true;
+  field(issuer,'ABN',d,'abn');
+  const addressField=node('div'),address=field(addressField,'Issuer address',d,'address','textarea');
+  issuer.append(addressField);
+  field(issuer,'Issuer contact details',d,'contact','textarea');
+  form.append(issuer);
+  attachAddressLookup(address,{draft:d,fields:{street:'address',keys:['address'],elements:{address}}});
+  const payment=node('div',null,'admin-fields');
+  field(payment,'Payment terms',d,'paymentTerms','textarea');
+  field(payment,'Bank / payment instructions',d,'bankDetails','textarea');
+  form.append(node('h3','Payment details'),payment);
+  const tax=node('div',null,'admin-fields');
+  field(tax,'GST treatment',d,'gstMode','text',[['unconfirmed','Not confirmed'],['not-registered','Not registered — no GST'],['inclusive','Prices include GST'],['exclusive','Add GST to prices']]);
+  field(tax,'GST rate (%)',d,'gstRate').inputMode='decimal';
+  form.append(node('h3','GST'),tax);
+  field(form,'I have confirmed the GST treatment for this organisation',d,'gstConfirmed','checkbox');
+  form.append(node('p','The legal name and ABN are prefilled from TADSA’s published financial report. Confirm the financial settings before issuing invoices. Saved invoices retain their original details.','field-help'));
+ },'business-settings','PUT',d=>{
+  if(!/^\d+(\.\d{1,2})?$/.test(d.gstRate))throw Error('Enter a GST percentage with up to two decimal places.');
+  const gstRateBps=d.gstMode==='not-registered'?0:Math.round(Number(d.gstRate)*100);
+  return {requestId:d.requestId,version:d.version,issuerName:d.issuerName,abn:d.abn.replace(/\s/g,''),address:d.address,
+   contact:d.contact,paymentTerms:d.paymentTerms,bankDetails:d.bankDetails,gstMode:d.gstMode,gstConfirmed:d.gstConfirmed,gstRateBps};
+ });
 }
 
 async function renderBackups(view){
- const backups=await request('backups'),section=node('details',null,'care-details settings-backup');
- const unfinished=pendingDrafts().some(d=>['care:backup-create','care:backup-import'].includes(d.token));
- const reviewPending=backups.items.some(item=>{const d=backupDrafts.get(item.id);return d&&(d.preview||d.result?.ready||d.activate||d.discard);});
- section.open=backupsExpanded||unfinished||reviewPending;
- section.ontoggle=()=>{if(section.isConnected)backupsExpanded=section.open;};
- section.append(node('summary','Backup and restore'),node('p',backups.capabilities.import?'Device backups contain this browser’s saved demonstration records and files. Keep exported backups private.':'Create and download a backup before important changes. Restore first prepares and checks a separate candidate, then requires an explicit replacement decision.','field-help'));view.append(section);
- editor(section,'backup-create',{},'Create a backup',form=>form.append(node('p','Capture the current workspace. Existing data stays in place.','field-help')),'backups','POST',d=>({requestId:d.requestId}));
- if(backups.capabilities.import){editor(section,'backup-import',{},'Import a device backup',(form,d)=>{const f=field(form,'Choose an exported JSON backup',{},'file','file');f.accept='.json,application/json';f.required=!d.file&&!d.pending;f.onchange=()=>{d.file=f.files[0];};if(d.file)form.append(node('p',d.file.name));},'backups/import','POST',async d=>{if(!d.file)throw Error('Choose a backup file.');if(d.file.size>256*1024*1024)throw Error('Backup exceeds the 256 MB import limit. Your workspace has not changed.');let data;try{data=JSON.parse(await d.file.text());}catch{throw Error('This file is not readable JSON. Your current workspace has not changed.');}return {requestId:d.requestId,name:d.file.name,data};});}
+ const backups=await request('backups');
+ const tools=node('div',null,'settings-card-grid');
+ view.append(tools);
+ editor(tools,'backup-create',{},'Create a backup',form=>form.append(node('p',backups.capabilities.import?'Capture this browser’s demonstration records and files. Keep exported backups private.':'Capture the current workspace before important changes.','field-help')),'backups','POST',d=>({requestId:d.requestId}));
+ if(backups.capabilities.import){editor(tools,'backup-import',{},'Import a device backup',(form,d)=>{const f=field(form,'Choose an exported JSON backup',{},'file','file');f.accept='.json,application/json';f.required=!d.file&&!d.pending;f.onchange=()=>{d.file=f.files[0];};if(d.file)form.append(node('p',d.file.name));},'backups/import','POST',async d=>{if(!d.file)throw Error('Choose a backup file.');if(d.file.size>256*1024*1024)throw Error('Backup exceeds the 256 MB import limit. Your workspace has not changed.');let data;try{data=JSON.parse(await d.file.text());}catch{throw Error('This file is not readable JSON. Your current workspace has not changed.');}return {requestId:d.requestId,name:d.file.name,data};});}
+ const section=node('section',null,'panel admin-card settings-backup');
+ section.append(node('h2','Saved backups'),node('p','Download a backup or preview it before choosing whether to replace the workspace.','field-help'));
+ view.append(section);
  if(!backups.items.length)section.append(node('p','No backups recorded yet.','field-help'));
  for(const backup of backups.items){const item=node('article',null,'backup-item');item.append(node('h3',backup.name),node('p',`${new Date(backup.createdAt).toLocaleString('en-AU')} · ${Math.ceil(backup.size/1024)} KB`));const tools=node('div',null,'actions'),feedback=node('div');feedback.setAttribute('role','status');item.append(tools,feedback);section.append(item);
   tools.append(action('Download backup',async()=>{try{const r=await fetch('/api/backups/'+encodeURIComponent(backup.id)+'/download');if(!r.ok)throw Error('Backup download failed.');const url=URL.createObjectURL(await r.blob()),a=node('a');a.href=url;a.download=backup.name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}catch(e){if(host.isSaving()){feedback.prepend(notice(e.message,true));return;}if(state.result)showPreview(state.result);else feedback.replaceChildren();feedback.prepend(notice(e.message,true));}}));

@@ -179,7 +179,7 @@ export function dispatch(d,path,method='GET',input={},query=new URLSearchParams(
   if(sub==='work-plan')keys=['requestId','version','clientNdisVersion','location','serviceArea','ndisApplicable','ndisNumber','ndisApproved','ndisApprovedBy','ndisApprovedOn'];
   if(action==='payments')keys=['requestId','version','amountCents','receivedOn','reference'];
   if(sub==='attachments')keys=subid?['requestId','version']:['requestId','name','mime','dataBase64'];
-  if(kind==='availability')keys=sub==='location'?['requestId','version','baseAddress','suburb','postcode',...(Object.hasOwn(input,'geocode')?['geocode']:[])]:sub==='areas'?['requestId','version','serviceAreas',...(Object.hasOwn(input,'previousServiceAreas')?['previousServiceAreas']:[])]:action==='remove'?['requestId','version']:['requestId','id','version','startDate','endDate','status','note'];
+  if(kind==='availability')keys=id==='batch'?['requestId','changes']:sub==='location'?['requestId','version','baseAddress','suburb','postcode',...(Object.hasOwn(input,'geocode')?['geocode']:[])]:sub==='areas'?['requestId','version','serviceAreas',...(Object.hasOwn(input,'previousServiceAreas')?['previousServiceAreas']:[])]:action==='remove'?['requestId','version']:['requestId','id','version','startDate','endDate','status','note'];
   if(kind==='availability'&&sub==='entries'&&Object.hasOwn(input,'calendarVersion'))keys.push('calendarVersion');
   if(keys&&!id&&['clients','people'].includes(kind))keys.push(...['language','initialAddress'].filter(k=>Object.hasOwn(input,k)));
   if(keys&&kind==='people'&&keys.includes('roles'))keys.push(...['membershipStatus','cohorts'].filter(k=>Object.hasOwn(input,k)));

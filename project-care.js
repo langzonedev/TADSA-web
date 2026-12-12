@@ -1,4 +1,5 @@
 import {spreadsheetMime} from './spreadsheet-file.js';
+import {savedAssessmentReport} from './assessment-pack-model.js';
 import {participantNumberPattern} from './profile-details-model.js';
 export function configureParticipantNumber(input,saved){
  input.maxLength=30;input.inputMode='numeric';
@@ -58,19 +59,20 @@ export const notice=(text,error=false)=>{const p=node('p',text,error?'message er
 export async function request(path,method='GET',body){const r=await fetch('/api/'+path,{method,...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{}),...(method==='GET'?{signal:AbortSignal.timeout(12000)}:{})});const data=await r.json();if(!r.ok){const e=Error(data.error);e.status=r.status;e.code=data.code;e.candidates=data.candidates;throw e;}return data;}
 export function field(parent,label,d,key,type='text',options){const l=node('label',null,'workflow-field');l.append(node('span',label,'field-label'));const n=node(options?'select':type==='textarea'?'textarea':'input');n.setAttribute('aria-label',label);if(options){for(const[value,text]of options){const o=node('option',text);o.value=value;n.append(o);}}else if(type!=='textarea')n.type=type;if(type==='checkbox'){n.checked=Boolean(d[key]);l.className='checkbox';}else n.value=d[key]??'';if(type==='text')n.maxLength=200;if(type==='textarea'){n.rows=3;n.maxLength=500;}n.addEventListener(options||type==='checkbox'?'change':'input',()=>d[key]=type==='checkbox'?n.checked:n.value);l.append(n);parent.append(l);return n;}
 export function editor(parent,key,initial,title,fields,path,method,payload,options={}){
- const d=drafts.get(key)??{...initial,requestId:crypto.randomUUID()},box=node('section',null,'panel workflow-panel'),form=node('form',null,'form-grid');if(title)box.append(node('h2',title));box.append(form);parent.append(box);fields(form,d);trackDraftForm(form,'care',key,{label:title||options.saveLabel||editorSaveLabels[key.split('/')[0]],...options.draftReview});if(!drafts.has(key))baselines.set(key,draftValue(d));const feedback=node('div'),buttons=node('div',null,'actions'),save=node('button','Save','primary');save.type='submit';const discard=action('Discard unsaved changes',()=>{drafts.delete(key);baselines.delete(key);host.refresh();});buttons.append(save,discard);form.append(feedback,buttons);const remember=()=>{if(d.pending||draftValue(d)!==baselines.get(key))drafts.set(key,d);else drafts.delete(key);refreshDraftReview();};form.addEventListener('input',remember);form.addEventListener('change',remember);
+ const refreshForm=async()=>{const control=await host.refresh(form);control?.focus({preventScroll:true});};
+ const d=drafts.get(key)??{...initial,requestId:crypto.randomUUID()},box=node('section',null,'panel workflow-panel'),form=node('form',null,'form-grid');if(title)box.append(node('h2',title));box.append(form);parent.append(box);fields(form,d);trackDraftForm(form,'care',key,{label:title||options.saveLabel||editorSaveLabels[key.split('/')[0]],...options.draftReview});if(!drafts.has(key))baselines.set(key,draftValue(d));const feedback=node('div'),buttons=node('div',null,'actions'),save=node('button','Save','primary');save.type='submit';const discard=action('Discard unsaved changes',()=>{drafts.delete(key);baselines.delete(key);refreshForm();});buttons.append(save,discard);form.append(feedback,buttons);const remember=()=>{if(d.pending||draftValue(d)!==baselines.get(key))drafts.set(key,d);else drafts.delete(key);refreshDraftReview();};form.addEventListener('input',remember);form.addEventListener('change',remember);
  save.dataset.label=options.saveLabel??editorSaveLabels[key.split('/')[0]]??'Save';
  const disabledBeforeSave=new Map();
  const lock=()=>{form.querySelectorAll('input,select,textarea,button').forEach(n=>{if(d.pending){if(!disabledBeforeSave.has(n))disabledBeforeSave.set(n,n.disabled);n.disabled=n!==save;}else if(disabledBeforeSave.has(n)){n.disabled=disabledBeforeSave.get(n);disabledBeforeSave.delete(n);}});form.querySelectorAll('.record-picker').forEach(n=>n.recordPicker?.setDisabled(Boolean(d.pending)));save.textContent=d.pending?'Retry save safely':(save.dataset.label||'Save');};lock();
  form.onsubmit=async e=>{
   e.preventDefault();if(host.isSaving())return;
-  const workspace=form.closest('main'),wasInert=workspace?.inert??false;let refreshed=false;
+  const workspace=form.closest('main'),wasInert=workspace?.inert??false;let refreshed=false,refreshedControl;
   if(workspace){workspace.inert=true;workspace.setAttribute('aria-busy','true');}
   host.setSaving(true);form.querySelectorAll('input,select,textarea,button').forEach(n=>{if(!disabledBeforeSave.has(n))disabledBeforeSave.set(n,n.disabled);n.disabled=true;});form.querySelectorAll('.record-picker').forEach(n=>n.recordPicker?.setDisabled(true));
   try{
    d.pending??=await payload(d);remember();feedback.replaceChildren(notice('Saving…'));
    await request(path,method,d.pending);window.dispatchEvent(new Event('tadsa-saved'));drafts.delete(key);baselines.delete(key);options.onSaved?.();
-   host.setSaving(false);await host.refresh();refreshed=true;
+   host.setSaving(false);refreshedControl=await host.refresh(form);refreshed=true;
   }catch(error){
    if(error.status){d.pending=null;d.requestId=crypto.randomUUID();}
    feedback.replaceChildren(notice(error.message||'Save not confirmed. Retry safely.',true));
@@ -84,16 +86,16 @@ export function editor(parent,key,initial,title,fields,path,method,payload,optio
      feedback.append(notice(review.message));
      if(review.comparison?.length){const comparison=node('dl',null,'conflict-comparison');for(const [label,value]of review.comparison)comparison.append(node('dt',label),node('dd',value));feedback.append(comparison);}
      if(review.canKeep!==false)feedback.append(action(options.reviewLabel??'Review latest project and keep draft',async()=>{
-      d.version=review.version;options.onAcceptReview?.(d,review);d.requestId=crypto.randomUUID();remember();await host.refresh();
+      d.version=review.version;options.onAcceptReview?.(d,review);d.requestId=crypto.randomUUID();remember();await refreshForm();
      }));
-     else feedback.append(action('Discard this draft and load latest workflow',()=>{drafts.delete(key);baselines.delete(key);host.refresh();}));
+     else feedback.append(action('Discard this draft and load latest workflow',()=>{drafts.delete(key);baselines.delete(key);refreshForm();}));
     }
     else feedback.append(notice('Discard this draft to load the latest saved version, then reapply your change.'));
    }
   }finally{
    refreshDraftReview();
    host.setSaving(false);if(workspace){workspace.inert=wasInert;workspace.removeAttribute('aria-busy');}lock();
-   if(!wasInert){if(refreshed)workspace?.focus({preventScroll:true});else save.focus({preventScroll:true});}
+   if(!wasInert){if(refreshed)(refreshedControl??workspace)?.focus({preventScroll:true});else save.focus({preventScroll:true});}
   }
  };
  return {form,d,box};
@@ -102,7 +104,10 @@ const dollars=c=>new Intl.NumberFormat('en-AU',{style:'currency',currency:'AUD'}
 export async function downloadProjectFile(projectId,fileId,name){
  const response=await fetch(`/api/projects/${projectId}/attachments/${fileId}/download`);
  if(!response.ok)throw Error('Could not download '+name+'.');
- const url=URL.createObjectURL(await response.blob()),a=node('a');a.href=url;a.download=name;
+ downloadBlob(await response.blob(),name);
+}
+export function downloadBlob(blob,name){
+ const url=URL.createObjectURL(blob),a=node('a');a.href=url;a.download=name;
  document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),10000);
 }
 export async function renderProjectCare(view,id,summaryTarget=view,context={}){
@@ -127,7 +132,11 @@ export async function renderProjectCare(view,id,summaryTarget=view,context={}){
   row.append(action('Download',async()=>{try{await downloadProjectFile(id,file.id,file.name);}catch(e){feedback.replaceChildren(notice(e.message,true));}}));
   const assessmentPacks=lifecycle.state?.history?.filter(e=>e.action==='assessmentPackPrepared')??[];
   const packIndex=assessmentPacks.findIndex(e=>e.data.requestFileId===file.id||e.data.reportFileId===file.id);
-  if(packIndex>=0)row.append(node('span','Assessment documents · set '+(packIndex+1),'field-help'));
+  if(packIndex>=0){
+   const pack=assessmentPacks[packIndex].data;
+   const role=pack.requestFileId===file.id?'technician cover note':savedAssessmentReport(pack,file).label;
+   row.append(node('span','Assessment documents · set '+(packIndex+1)+' · '+role,'field-help'));
+  }
   if(!revisions.length&&packIndex<0){
    const removal=node('details');removal.append(node('summary','Remove file'));
    editor(removal,'remove/'+file.id,{version:file.version},null,(f)=>f.append(node('p','Remove '+file.name+' from this project?')),`projects/${id}/attachments/${file.id}/remove`,'POST',d=>({requestId:d.requestId,version:d.version}));

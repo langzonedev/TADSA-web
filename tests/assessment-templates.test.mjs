@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+import {assessmentDocx} from '../assessment-pack-model.js';
 import {seed} from '../seed.mjs';
 import {normalise,dispatch} from '../device-model.mjs';
 import '../device-extensions.mjs';
@@ -15,4 +17,26 @@ test('template revisions retain bytes, prevent stale replacement and restrict wr
  assert.equal(get('assessment-templates').items.length,2);assert.equal(get('assessment-templates').items[0].dataBase64,undefined);
  assert.throws(()=>post({...upload(2,'bad'),name:'../blank.pdf'}));
  const restarted=normalise(structuredClone(d));assert.equal(dispatch(restarted,'assessment-templates').version,2);
+});
+
+test('clinic revisions have separate permissions, versions, downloads and replay from general revisions',async()=>{
+ const d=normalise(seed()),admin={role:'administrator',displayName:'Synthetic administrator'},staff={role:'coordinator',displayName:'Synthetic coordinator'};
+ const send=(path,input,actor=admin)=>dispatch(d,path,'POST',input,new URLSearchParams(),actor);
+ const file={name:'synthetic-clinic.docx',mime:assessmentDocx,dataBase64:(await readFile(new URL('../assets/fw-assessment-form.docx',import.meta.url))).toString('base64')};
+ const clinic='assessment-templates/clinic',general='assessment-templates';
+ const first={requestId:crypto.randomUUID(),version:0,...file};
+ assert.throws(()=>send(clinic,first,staff),e=>e.status===403);
+ const saved=send(clinic,first);
+ assert.equal(saved.version,1);
+ assert.equal(dispatch(d,general).version,0);
+ assert.deepEqual(send(clinic,first),saved);
+ assert.throws(()=>send(general,first),e=>e.status===409);
+ assert.throws(()=>send(clinic,{...first,requestId:crypto.randomUUID()}),e=>e.status===409);
+ send(general,{...first,name:'synthetic-general.docx',requestId:crypto.randomUUID()});
+ send(clinic,{...first,name:'synthetic-clinic-next.docx',version:1,requestId:crypto.randomUUID()});
+ const restarted=normalise(structuredClone(d));
+ assert.equal(dispatch(restarted,general).version,1);
+ assert.equal(dispatch(restarted,clinic).version,2);
+ assert.equal(dispatch(restarted,clinic+'/1/download').name,first.name);
+ assert.equal(dispatch(restarted,general+'/1/download').name,'synthetic-general.docx');
 });

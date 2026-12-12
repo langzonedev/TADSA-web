@@ -196,11 +196,14 @@ export function applyLifecycle(previous,action,data,context){
   case 'assessmentRequestSent':{
    if(context.projectStatus==='closed'||!awaitingAssessmentReport(s)||context.onHold||context.clientStopped)fail('An active assessment awaiting findings is required. Resolve any hold before preparing or sending its documents.');
    const preparing=action==='assessmentPackPrepared';
-   exact(data,preparing?['instructions','reportTemplateRevision','requestFileId','reportFileId']:['sentOn','technicianId','technicianName','technicianEmail','requestFileId','reportFileId']);
+   if(preparing)optionalExact(data,['instructions','reportTemplateRevision','requestFileId','reportFileId'],['reportTemplateSlot']);
+   else exact(data,['sentOn','technicianId','technicianName','technicianEmail','requestFileId','reportFileId']);
    for(const id of [data.requestFileId,data.reportFileId])if(typeof id!=='string'||!id||id.length>100||!/^[a-zA-Z0-9-]+$/.test(id))fail('Choose the two saved assessment documents.');
    if(data.requestFileId===data.reportFileId)fail('The request and report must be separate files.');
    if(preparing){
     if(!Number.isSafeInteger(data.reportTemplateRevision)||data.reportTemplateRevision<0)fail('Choose a valid assessment report template.');
+    if(Object.hasOwn(data,'reportTemplateSlot')&&!['clinic','general'].includes(data.reportTemplateSlot))fail('Choose a valid assessment form.');
+    if(data.reportTemplateSlot==='clinic'&&context.programme!=='FW')fail('Choose the clinic form for a Freedom Wheels project.');
     value={...data,instructions:text(data.instructions,2000)};s.assessmentPack=value;delete s.assessmentDispatch;
    }else{
     if(!s.assessmentPack||s.assessmentPack.requestFileId!==data.requestFileId||s.assessmentPack.reportFileId!==data.reportFileId)fail('Review the latest saved assessment documents before recording dispatch.');

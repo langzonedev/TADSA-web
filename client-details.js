@@ -15,12 +15,21 @@ export const clientNdisIsEditing=id=>ndisEditing.has(id);
 export function clientNdisControl(client) {
   const ndis=el('div');ndis.className='client-ndis';ndis.append(el('strong','NDIS participant number'),el('p',client.ndis?.number||'Not recorded'));
   const editNdis=action('Edit NDIS number',()=>{ndisEditing.add(client.id);editNdis.hidden=true;ndisEditor.hidden=false;ndisEditor.querySelector('input')?.focus();});const ndisEditor=el('div');ndisEditor.hidden=!ndisEditing.has(client.id);editNdis.hidden=ndisEditing.has(client.id);ndis.append(editNdis,ndisEditor);
-  editor(ndisEditor,'client-ndis/'+client.id,{number:client.ndis?.number||'',version:client.ndis?.version??0},null,(form,d)=>{const input=careField(form,'NDIS participant number',d,'number');configureParticipantNumber(input,client.ndis?.number);form.append(el('p','Enter nine digits, or leave the number blank. This number is shared across the client’s projects. It does not confirm funding or approval.'));},'clients/'+client.id+'/ndis','PUT',d=>({requestId:d.requestId,version:d.version,number:d.number}),{saveLabel:'Save NDIS number',onSaved:()=>ndisEditing.delete(client.id),reviewLabel:'Keep my reviewed NDIS number',reviewConflict:async d=>{const latest=await careRequest('clients/'+client.id+'/ndis');return {version:latest.version,message:'The saved NDIS number changed. Compare it with your draft before saving.',comparison:[['Latest saved number',latest.number||'Not recorded'],['Your draft',d.number||'Not recorded']]};}});
+  editor(ndisEditor,'client-ndis/'+client.id,{number:client.ndis?.number||'',version:client.ndis?.version??0},null,(form,d)=>{const input=careField(form,'NDIS participant number',d,'number');configureParticipantNumber(input,client.ndis?.number);form.append(el('p','Enter nine digits, or leave the number blank. This number is shared across the client’s projects. It does not confirm funding or approval.'));},'clients/'+client.id+'/ndis','PUT',d=>({requestId:d.requestId,version:d.version,number:d.number}),{saveLabel:'Save NDIS number',draftReview:{label:'NDIS number'},onSaved:()=>ndisEditing.delete(client.id),reviewLabel:'Keep my reviewed NDIS number',reviewConflict:async d=>{const latest=await careRequest('clients/'+client.id+'/ndis');return {version:latest.version,message:'The saved NDIS number changed. Compare it with your draft before saving.',comparison:[['Latest saved number',latest.number||'Not recorded'],['Your draft',d.number||'Not recorded']]};}});
   return ndis;
 }
 export function clientHistory(client) {
-  const history=el('details');history.className='client-history';history.append(el('summary',`Client history (${client.audit.length})`));
-  for(const event of client.audit)history.append(el('p',`${new Date(event.at).toLocaleString()} · ${event.action} · ${event.actor}`));
+  const history=el('section');history.className='panel client-history';history.append(el('h2','Client history'));
+  if(!client.audit.length)history.append(el('p','No client history recorded.'));
+  else{
+    const entries=el('ol');entries.className='person-history-list';
+    for(const event of client.audit){
+      const item=el('li'),when=el('time',new Date(event.at).toLocaleString('en-AU',{timeZone:'Australia/Adelaide'}));
+      when.dateTime=event.at;
+      item.append(el('strong',event.action),when,el('span',event.actor));entries.append(item);
+    }
+    history.append(entries);
+  }
   return history;
 }
 export function clientDetailsSummary(client) {
@@ -56,6 +65,11 @@ export function savedContactAddressOption(parent,d,controls,contact){
 }
 export async function renderClientDetails(view,id,host) {
   const client=await host.request('clients/'+id);const current=client.details;
+  const [origin,originId]=host.recordReturn?.split('/')??[];
+  const fromClient=origin==='client'&&originId===id||origin==='person'&&originId===client.person.id;
+  const returnTo=(fromClient||origin==='project')?host.recordReturn:'client/'+id;
+  const back=el('a','\u2190 Back to '+(origin==='project'?'project':client.person.name));
+  back.href='#'+returnTo;back.className='breadcrumb';view.append(back);
   let profile=null,contactUnavailable=false;
   if(!current.residentialAddress)try{profile=await host.request('people/'+client.person.id+'/profile-details');}catch{contactUnavailable=true;}
   const previous=drafts.get(id);if(previous&&!previous.dirty&&!previous.pending&&previous.version!==current.version)drafts.delete(id);
@@ -98,12 +112,12 @@ export async function renderClientDetails(view,id,host) {
       finally{discarding=false;if(form.isConnected&&drafts.get(id)===d&&!d.pending&&!host.isSaving?.()){for(const[n,state]of disabled)n.disabled=state;cancel.focus({preventScroll:true});}}
       if(!confirmed||!current())return;
     }
-    drafts.delete(id);location.hash='client/'+id;
+    drafts.delete(id);location.hash=returnTo;
   };form.append(save,cancel);view.append(form);for(const event of ['input','change'])form.addEventListener(event,()=>{d.dirty=draftChanged(d);refreshDraftReview();});
   form.addEventListener('submit',async event=>{event.preventDefault();if(d.pending||discarding)return;d.pending=true;host.setSaving?.(true);const disabled=[...form.elements].map(n=>[n,n.disabled]);for(const[n]of disabled)n.disabled=true;status.replaceChildren(el('p','Saving…'));
     const body=Object.fromEntries(['version','name','email','phone','residentialAddress','workAddress','sameAsResidential','preferredContact','representativePersonId','contactNeeds',...RESIDENTIAL_FIELDS].map(k=>[k,d[k]]));if(d.preferredContact==='client')body.representativePersonId=null;
     body.residentialGeocode=d.residentialGeocode??null;if(!d.sameAsResidential)body.workGeocode=d.workGeocode??null;
-    try{await host.request(`clients/${id}/details`,'PUT',body);drafts.delete(id);host.announce?.('Client details saved.');location.hash='client/'+id;}
+    try{await host.request(`clients/${id}/details`,'PUT',body);drafts.delete(id);host.announce?.('Client details saved.');location.hash=returnTo;}
     catch(error){d.saveUnconfirmed=!error.status||Boolean(d.saveUnconfirmed);status.replaceChildren(el('p',error.message||'Save was not confirmed. Your draft is retained.'));if(error.status===409||!error.status){const reload=el('button','Compare latest saved details');reload.type='button';reload.onclick=()=>{view.replaceChildren();renderClientDetails(view,id,host).catch(e=>status.append(el('p',e.message)));};status.append(reload);}}
     finally{d.pending=false;d.dirty=draftChanged(d);refreshDraftReview();host.setSaving?.(false);for(const[n,state]of disabled)n.disabled=state;}
   });

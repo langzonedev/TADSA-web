@@ -1,3 +1,4 @@
+import {adminSections} from './admin-sections.js';
 import {registerDraftSource,trackDraftForm,refreshDraftReview,baselineDraft,draftChanged} from './draft-review.js';
 import {createRecordPicker} from './record-picker.js';
 import {requestInlineConfirmation} from './inline-confirmation.js';
@@ -70,10 +71,20 @@ export async function renderOperations(view,route,id,options={}){
   ops.invoices=ops.invoices.map(i=>({...i,...i.snapshot}));
   if(!options.embedded)view.append(link('← Back to project','project/'+id),node('h1',route==='documents'?'Project documents':({invoices:'Prepare draft invoice',hours:'Record project hours',holds:'Hold or resume work'})[focus]||'Case workspace'),node('p',p.title,'subtitle'));
   if(route==='documents'){renderDocuments(view,p,ops,lifecycle,options);return true;}
-  const sections=node('nav',null,'actions');sections.setAttribute('aria-label','Case workspace sections');for(const[label,heading]of [['Hours & holds','Hours, funding and holds'],['Case notes','Case notes'],...(lifecycle.managed||p.kind!=='Assessment'?[['Draft invoices','Draft invoices']]:[])])sections.append(button(label,()=>{const target=[...view.querySelectorAll('h2')].find(h=>h.textContent===heading);if(target){target.tabIndex=-1;target.scrollIntoView({block:'start'});target.focus({preventScroll:true});}}));view.append(sections);
+  const canInvoice=lifecycle.managed||p.kind!=='Assessment';
+  const groups=focus==='invoices'&&canInvoice
+    ? [['invoices','Draft invoices'],['case','Payer contributions']]
+    : !focus ? [['case','Hours, funding & holds'],['notes','Case notes'],...(canInvoice?[['invoices','Draft invoices']]:[])] : [];
+  const sectionKey=id+'/'+focus;
+  const savedSection=history.state?.caseWorkspace;
+  const sections=groups.length?adminSections(view,'Case workspace sections',groups,{
+    selected:savedSection?.key===sectionKey?savedSection.section:undefined,
+    onSelect(section){history.replaceState({...history.state,caseWorkspace:{key:sectionKey,section}},'');}
+  }):null;
+  const casePane=sections?.panels.get('case')||view;
  const key='case/'+id+(focus?'/'+focus:''),d=drafts.get(key)??{...ops,requestId:crypto.randomUUID(),fundingContributors:ops.fundingContributors.map(c=>({...c,amount:money(c.amountCents)}))};
   d.actualHours??=Number(d.actualMinutes)/60;d.remainingHours??=Number(d.remainingMinutes)/60;baselineDraft(d);
-  const box=node('section',null,'panel workflow-panel'),form=node('form',null,'form-grid');trackDraftForm(form,'operations',key,{label:focus==='hours'?'Hours':focus==='holds'?'Hold or resume work':'Case details'});form.classList.add('operations-form');box.append(node('h2','Hours, funding and holds'),form);view.append(box);
+  const box=node('section',null,'panel workflow-panel'),form=node('form',null,'form-grid');trackDraftForm(form,'operations',key,{label:focus==='hours'?'Hours':focus==='holds'?'Hold or resume work':'Case details'});form.classList.add('operations-form');box.append(node('h2','Hours, funding and holds'),form);casePane.append(box);
   form.addEventListener('input',()=>drafts.set(key,d));form.addEventListener('change',()=>drafts.set(key,d));
   input(form,'Actual hours worked (running total)',d,'actualHours','number').value=d.actualHours??Number(d.actualMinutes)/60;
   input(form,'Estimated hours remaining',d,'remainingHours','number').value=d.remainingHours??Number(d.remainingMinutes)/60;
@@ -98,8 +109,16 @@ export async function renderOperations(view,route,id,options={}){
   }
   form.onsubmit=e=>{e.preventDefault();try{drafts.set(key,d);const ownKeys=focus==='holds'?['onHold','clientStopped','resumeClientConsent','reviewRequired',...(!lifecycle.managed?['approvedBy','approvedOn']:[])]:[];const payload={requestId:d.requestId,version:d.version,workEstimateRecorded:focus&&focus!=='hours'?ops.workEstimateRecorded:true,...Object.fromEntries(scalarKeys.map(k=>[k,focus&&!ownKeys.includes(k)?ops[k]:d[k]])),actualMinutes:focus&&focus!=='hours'?ops.actualMinutes:Math.round(Number(d.actualHours??ops.actualMinutes/60)*60),remainingMinutes:focus&&focus!=='hours'?ops.remainingMinutes:Math.round(Number(d.remainingHours??ops.remainingMinutes/60)*60),fundingContributors:focus&&focus!=='invoices'?ops.fundingContributors.map(c=>({type:c.type,id:c.id,amountCents:c.amountCents})):d.fundingContributors.map(c=>({type:c.type,id:c.id,amountCents:cents(c.amount)}))};if(payload.clientStopped){payload.onHold=true;payload.reviewRequired=true;}send(form,d,key,`projects/${id}/operations`,'PUT',payload,feedback,submit);}catch(e){feedback.replaceChildren(notice(e.message,true));}};
   if(d.pending){form.querySelectorAll('.record-picker').forEach(n=>n.recordPicker?.setDisabled(true));form.querySelectorAll('input,textarea,select,button').forEach(n=>n.disabled=n!==submit);submit.textContent='Retry save safely';}
-  if(!focus)renderNotes(view,id,ops);if(!['hours','holds'].includes(focus))renderInvoices(view,id,p,ops,payerOptions,business,identities,lifecycle,()=>{funding.scrollIntoView({block:'start'});(funding.querySelector('input[aria-label^="Contribution"]')||[...funding.querySelectorAll('button')].find(b=>b.textContent==='Add payer'))?.focus({preventScroll:true});});view.append(link('Review and print documents','documents/'+id));
-  if(focus){sections.hidden=true;funding.hidden=focus!=='invoices';state.hidden=focus!=='holds';approvals.hidden=true;for(const label of form.querySelectorAll(':scope > label'))label.hidden=focus!=='hours';box.querySelector('h2').textContent=({invoices:'Payer contributions',hours:'Hours worked and remaining',holds:'Hold and client consent'})[focus];submit.textContent=submit.dataset.label=({invoices:'Save payer contributions',hours:'Save hours',holds:'Save hold status'})[focus];if(currentHold(lifecycle))box.prepend(notice(lifecycle.workGate.reasons.filter(r=>/hold|stop/i.test(r)).join(' ')));}
+  if(!focus)renderNotes(sections.panels.get('notes'),id,ops);
+  if(!['hours','holds'].includes(focus)){
+    renderInvoices(sections?.panels.get('invoices')||casePane,id,p,ops,payerOptions,business,identities,lifecycle,()=>{
+      sections?.select('case');
+      const target=funding.querySelector('input[aria-label^="Contribution"]')||[...funding.querySelectorAll('button')].find(b=>b.textContent==='Add payer');
+      target?.focus();
+    });
+  }
+  view.append(link('Review and print documents','documents/'+id));
+  if(focus){funding.hidden=focus!=='invoices';state.hidden=focus!=='holds';approvals.hidden=true;for(const label of form.querySelectorAll(':scope > label'))label.hidden=focus!=='hours';box.querySelector('h2').textContent=({invoices:'Payer contributions',hours:'Hours worked and remaining',holds:'Hold and client consent'})[focus];submit.textContent=submit.dataset.label=({invoices:'Save payer contributions',hours:'Save hours',holds:'Save hold status'})[focus];if(currentHold(lifecycle))box.prepend(notice(lifecycle.workGate.reasons.filter(r=>/hold|stop/i.test(r)).join(' ')));}
   return true;
 }
 function currentHold(lifecycle){return lifecycle.workGate?.reasons?.some(r=>/hold|stop/i.test(r));}

@@ -8,13 +8,14 @@ import {awaitingInvoicePayment,outstandingInvoiceMessage} from './finance-status
 import {residentialAddressText} from './client-address.js';
 import {auditReferenceIds,auditAction,auditChanges,formatValue as displayValue} from './record-values.js';
 import {renderProfileDetails} from './profile-details.js';
+import {adminSections} from './admin-sections.js';
 import {recordDirectoryStatus,DIRECTORY_STATUSES} from './profile-details-model.js';
 import {renderProjectDetails,renderProjectCoordinator,renderProjectFeedback} from './project-details.js';
 import {intakeChannelLabels,referralPreferredContact} from './website-referral.js';
 import {needsManualReferrerReview,referrerIdentity} from './website-referral-matches.js';
 import {renderAccounts} from './accounts.js';
 import {renderReports} from './reports.js';
-import {renderSettings,configureSettings} from './settings.js';
+import {renderSettings,configureSettings,refreshSettingsPart} from './settings.js';
 import {requireLocalSession,sessionEnded,showAuthFailure} from './local-login.js';
 import {configureOperations,renderOperations,operationsHaveDrafts,renderNotes,printProjectSummary} from './operations.js';
 import {configureCare,careHasDrafts,renderLockedFinanceStatusDraft,renderProjectCare} from './project-care.js';
@@ -24,9 +25,9 @@ import {renderFinancePack,renderSavedDocumentDownloads} from './finance-pack.js'
 import {renderAssessmentTemplateDownloads} from './assessment-templates.js';
 import {renderProjectHistory} from './project-history.js';
 import {renderCredentials} from './technician-credentials.js';
-import {renderAvailability} from './availability.js';
+import {availabilityHasDrafts,renderAvailability} from './availability.js';
 import {renderTechnicianLocation} from './technician-location.js';
-import {renderClientDetails,clientDetailsHasDrafts} from './client-details.js';
+import {renderClientDetails,clientDetailsHasDrafts,clientHistory} from './client-details.js';
 import { configureWorkflows, renderWorkflow, workflowHasDrafts, renderProjectDraftReturn, addClientContactActions } from './workflows.js';
 const main = document.querySelector('#content');
 installActionStyles(main);
@@ -39,14 +40,14 @@ const registers = new Map();
 const projectTabs = new Map();
 let renderVersion = 0;
 let saving = false;
-const hasUnsavedWork=()=>Boolean(drafts.size||workflowHasDrafts()||operationsHaveDrafts()||careHasDrafts()||clientDetailsHasDrafts());
+const hasUnsavedWork=()=>Boolean(drafts.size||workflowHasDrafts()||operationsHaveDrafts()||careHasDrafts()||availabilityHasDrafts()||clientDetailsHasDrafts());
 let returnRoute = 'projects';
 let workspaceRestored=false;
 configureSettings({isSaving:()=>saving,setSaving:value=>{saving=value;},refresh:()=>render()});
 window.addEventListener('tadsa-workspace-restored',()=>{workspaceRestored=true;renderVersion++;main.replaceChildren(el('p','Opening the restored workspace…','loading'));});
 configureWorkflows({ isSaving: () => saving, setSaving: value => { saving = value; }, announce: text => announce(text), refresh: () => render() });
 configureOperations({isSaving:()=>saving,setSaving:value=>{saving=value;},refresh:()=>render()});
-configureCare({isSaving:()=>saving,setSaving:value=>{saving=value;},refresh:()=>render()});
+configureCare({isSaving:()=>saving,setSaving:value=>{saving=value;},refresh:form=>refreshSettingsPart(form)??render()});
 const el = (tag, text, className) => { const n = document.createElement(tag); if (text !== undefined) n.textContent = text; if (className) n.className = className; return n; };
 const link = (text, hash, className) => { const a = el('a', text, className); a.href = `#${hash}`; return a; };
 const button = (text, action, className = 'secondary') => { const b = el('button', text, className); b.type = 'button'; b.addEventListener('click', action); return b; };
@@ -123,10 +124,11 @@ function relationships(rows) {
   for (const r of rows) { const a = link('', `${r.type}/${r.id}`, 'relationship-line'); const text = el('span'); text.append(el('strong', r.name), el('small', r.role)); a.append(avatar(r.name), text); box.append(a); }
   return box;
 }
-function projectLinks(projects) {
+function projectLinks(projects, limit = projects.length) {
   const box = panel('Linked projects'); if (!projects.length) box.append(el('p', 'No linked projects recorded.', 'muted'));
   const list = el('div', undefined, 'project-links');
-  for (const p of [...projects].sort((a,b)=>Number(a.status==='closed')-Number(b.status==='closed')||String(b.reference).localeCompare(String(a.reference),'en-AU',{numeric:true}))) { const a = link('', `project/${p.id}`, 'project-link'); const text = el('span'); const heading=el('span',undefined,'linked-project-heading');heading.append(el('small',String(p.reference)),el('strong',p.title));text.append(heading);const description=String(p.summary||'').replace(/\s+/g,' ').trim();if(description)text.append(el('span',description.length>200?description.slice(0,197)+'…':description,'project-link-description'));a.append(text, projectStatus(p)); list.append(a); }
+  const sorted = [...projects].sort((a,b)=>Number(a.status==='closed')-Number(b.status==='closed')||String(b.reference).localeCompare(String(a.reference),'en-AU',{numeric:true}));
+  for (const p of sorted.slice(0,limit)) { const a = link('', `project/${p.id}`, 'project-link'); const text = el('span'); const heading=el('span',undefined,'linked-project-heading');heading.append(el('small',String(p.reference)),el('strong',p.title));text.append(heading);const description=String(p.summary||'').replace(/\s+/g,' ').trim();if(description)text.append(el('span',description.length>200?description.slice(0,197)+'…':description,'project-link-description'));a.append(text, projectStatus(p)); list.append(a); }
   box.append(list); return box;
 }
 const registerStatus = item => item.cancelled ? 'Cancelled' : item.status==='closed' ? 'Closed' : item.onHold ? 'On hold' : cap(item.status);
@@ -204,7 +206,7 @@ async function register(view, kind) {
     const routeTicket=renderVersion,head=heading(cap(kind),isProject?'Open a project for its full workflow and history.':'Search all records. Open a record to review its details.','Administration'),count=el('span','Loading…','meta-note');head.append(count,link(isProject?'New enquiry':kind==='people'?'New person':'New organisation',isProject?'new-project':kind==='people'?'new-person':'new-organisation','button primary'));if(kind==='people')head.append(link('New client','new-client','button secondary'));if(isProject)head.append(link('Review projects','reviews','button secondary'));view.append(head);
     const tabs=el('div',undefined,'filter-tabs');tabs.setAttribute('aria-label','Filter '+kind);
     const layout=el('div',undefined,isProject?'register-layout paged-register-layout project-register-layout':'register-layout paged-register-layout'),box=el('section',undefined,'register-panel'),inspector=el('aside',undefined,'inspector');box.setAttribute('aria-label',cap(kind)+' register');inspector.setAttribute('aria-label','Selected record');
-    const tools=el('div',undefined,'register-tools'),label=el('label'),q=el('input');q.type='search';q.maxLength=100;q.value=state.query;q.placeholder=isProject?'Project number, title, client or summary':'Name, reference, address, phone or email';q.setAttribute('aria-label',isProject?'Search projects by project number, title or client':'Filter '+kind+' by name or reference');if(isProject)label.append(el('span','Search projects','field-label'));label.append(q);const sortLabel=el('label'),sort=el('select');sortLabel.append(el('span','Sort by'),sort);sort.setAttribute('aria-label','Sort '+kind);for(const[value,text]of isProject?[['reference','Project number (newest first)'],['name','Project title'],['review-date','Review date'],['client','Client name']]:[['name','Name A–Z'],['reverse','Name Z–A']]){const option=el('option',text);option.value=value;sort.append(option);}sort.value=state.sort;tools.append(label,sortLabel);
+    const tools=el('div',undefined,'register-tools'),label=el('label'),q=el('input');q.type='search';q.maxLength=100;q.value=state.query;q.placeholder=isProject?'Project number, title, client or summary':'Name, reference, address, phone or email';q.setAttribute('aria-label',isProject?'Search projects by project number, title or client':'Filter '+kind+' by name or reference');label.append(el('span',isProject?'Search projects':'Filter '+kind,'field-label'));label.append(q);const sortLabel=el('label'),sort=el('select');sortLabel.append(el('span','Sort by'),sort);sort.setAttribute('aria-label','Sort '+kind);for(const[value,text]of isProject?[['reference','Project number (newest first)'],['name','Project title'],['review-date','Review date'],['client','Client name']]:[['name','Name A–Z'],['reverse','Name Z–A']]){const option=el('option',text);option.value=value;sort.append(option);}sort.value=state.sort;tools.append(label,sortLabel);
     const tableSlot=el('div',undefined,'table-wrap'),foot=el('div',undefined,'table-footer');box.append(tools,tableSlot,foot);layout.append(box,inspector);view.append(tabs);
     let roleFilter;
     if(kind==='people'){
@@ -270,9 +272,31 @@ async function register(view, kind) {
           roleFilter.value=role;
         }
         for(const[key,text,total]of filters){const tab=button('',()=>{state.filter=key;reset();focusFilter=true;void load();},'filter-tab');tab.setAttribute('aria-pressed',String(state.filter===key));tab.append(el('span',text),el('span',String(total),'filter-count'));tabs.append(tab);}if(focusFilter){tabs.querySelector('[aria-pressed=true]')?.focus({preventScroll:true});focusFilter=false;}tabs.setAttribute('aria-description',isProject?'Counts cover all projects matching the search text.':'Counts cover all records matching the search text; role counts include all directory statuses.');
-        const table=el('table',undefined,kind+'-table'),thead=el('thead'),header=el('tr');for(const text of isProject?['Project','Client','Status','Workflow status','Review date']:kind==='people'?['Person','Role','Projects']:['Organisation','Type','Category','Projects']){const th=el('th',text);th.scope='col';header.append(th);}thead.append(header);table.append(thead);const tbody=el('tbody');
+        const columns=isProject?['Project','Client','Status','Workflow status','Review date']:kind==='people'?['Person','Role','Projects']:['Organisation','Type','Category','Projects'];
+        const table=el('table',undefined,kind+'-table'),thead=el('thead'),header=el('tr'),tbody=el('tbody');
+        // Explicit roles retain the table relationships when narrow screens stack each record.
+        table.setAttribute('role','table');
+        thead.setAttribute('role','rowgroup');
+        tbody.setAttribute('role','rowgroup');
+        header.setAttribute('role','row');
+        for(const text of columns){
+          const th=el('th',text);
+          th.scope='col';th.setAttribute('role','columnheader');header.append(th);
+        }
+        thead.append(header);table.append(thead);
         const today=isProject?adelaideToday():null;
-        for(const item of data.items){const row=el('tr');row.dataset.id=item.id;const first=el('td'),open=link('',typeOf(kind)+'/'+item.id,'row-open');open.setAttribute('aria-label','Open '+(isProject?item.title:item.name));const name=el('span');name.append(el('span',isProject?item.title:item.name,'row-title'),el('span',(isProject?[item.reference]:[item.reference,item.email,item.suburb,item.postcode]).filter(Boolean).join(' · '),'row-sub'));if(!isProject&&item.directoryStatus!=='current')name.append(el('small',item.directoryStatus==='inactive'?'Inactive':'Needs review'));open.append(name);first.append(open);const rowActions=isProject?first:el('div',undefined,'directory-row-actions');if(!isProject&&item.clientId){const clientRecord=link('Client record','client/'+item.clientId,'text-button');clientRecord.setAttribute('aria-label','Client record for '+item.name);rowActions.append(clientRecord);}const quick=button('Quick view',()=>void preview(item.id,quick),'text-button row-preview');quick.setAttribute('aria-label','Preview '+(isProject?item.title:item.name));quick.setAttribute('aria-controls',inspector.id);quick.setAttribute('aria-expanded','false');rowActions.append(quick);if(!isProject)first.append(rowActions);row.append(first);if(isProject){row.append(el('td',item.clientName),el('td',registerStatus(item)));const projectState=el('td',item.projectStatus,'project-stage-cell');if(item.invoiceRequired&&item.status!=='closed')projectState.append(el('span','Invoice required','badge invoice'));const date=el('td',undefined,'project-review-date');if(item.reviewDate){const overdue=item.reviewDate<today;date.append(el('span',reviewDateText(item.reviewDate),overdue?'overdue-date':''));if(overdue)date.append(el('small','Overdue','overdue-label'));}row.append(projectState,date);}else{row.append(el('td',item.roles.join(', ')||'No current role'));if(kind==='organisations')row.append(el('td',item.category||'Not specified'));row.append(el('td',String(item.projectCount)));}row.addEventListener('click',event=>{if(!event.target.closest('button,a'))location.hash=typeOf(kind)+'/'+item.id;});tbody.append(row);}
+        for(const item of data.items){const row=el('tr');row.dataset.id=item.id;const first=el('td'),open=link('',typeOf(kind)+'/'+item.id,'row-open');open.setAttribute('aria-label','Open '+(isProject?item.title:item.name));const name=el('span');name.append(el('span',isProject?item.title:item.name,'row-title'),el('span',(isProject?[item.reference]:[item.reference,item.email,item.suburb,item.postcode]).filter(Boolean).join(' · '),'row-sub'));if(!isProject&&item.directoryStatus!=='current')name.append(el('small',item.directoryStatus==='inactive'?'Inactive':'Needs review'));open.append(name);first.append(open);const rowActions=isProject?first:el('div',undefined,'directory-row-actions');if(!isProject&&item.clientId){const clientRecord=link('Client record','client/'+item.clientId,'text-button');clientRecord.setAttribute('aria-label','Client record for '+item.name);rowActions.append(clientRecord);}const quick=button('Quick view',()=>void preview(item.id,quick),'text-button row-preview');quick.setAttribute('aria-label','Quick view for '+(isProject?item.title:item.name));quick.setAttribute('aria-controls',inspector.id);quick.setAttribute('aria-expanded','false');rowActions.append(quick);if(!isProject)first.append(rowActions);row.append(first);if(isProject){row.append(el('td',item.clientName),el('td',registerStatus(item)));const projectState=el('td',item.projectStatus,'project-stage-cell');if(item.invoiceRequired&&item.status!=='closed')projectState.append(el('span','Invoice required','badge invoice'));const date=el('td',undefined,'project-review-date');if(item.reviewDate){const overdue=item.reviewDate<today;date.append(el('span',reviewDateText(item.reviewDate),overdue?'overdue-date':''));if(overdue)date.append(el('small','Overdue','overdue-label'));}row.append(projectState,date);}else{row.append(el('td',item.roles.join(', ')||'No current role'));if(kind==='organisations')row.append(el('td',item.category||'Not specified'));row.append(el('td',String(item.projectCount)));}
+          row.setAttribute('role','row');
+          for(const [index,cell] of Array.from(row.cells).entries()){
+            cell.setAttribute('role','cell');
+            if(index===0)continue;
+            const fieldName=el('span',columns[index],'register-cell-label');
+            fieldName.setAttribute('aria-hidden','true');
+            const value=el('span',undefined,'register-cell-value');
+            value.append(...cell.childNodes);
+            cell.append(fieldName,value);
+          }
+          row.addEventListener('click',event=>{if(!event.target.closest('button,a'))location.hash=typeOf(kind)+'/'+item.id;});tbody.append(row);}
         table.append(tbody);tableSlot.replaceChildren(data.items.length?table:empty('No matching records','Try another filter or clear your search.'));const pages=el('div',undefined,'actions');if(state.previous.length)pages.append(button('Previous',()=>{state.after=state.previous.pop();state.offset=Math.max(0,state.offset-data.limit);focusPage='Previous';void load();}));if(data.nextAfter)pages.append(button('Next',()=>{state.previous.push(state.after);state.after=data.nextAfter;state.offset+=data.items.length;focusPage='Next';void load();}));foot.replaceChildren(el('span',data.items.length?'Showing '+(state.offset+1)+'–'+(state.offset+data.items.length)+' of '+data.total+' matching records':'0 of '+data.total+' matching records'),pages);if(focusPage){([...pages.querySelectorAll('button')].find(b=>b.textContent===focusPage)||pages.querySelector('button')||q).focus({preventScroll:true});focusPage='';}if(data.items.some(item=>item.id===state.selected))void preview(state.selected);else state.selected=null;
       }catch(error){if(error.name==='AbortError'||!active(current))return;count.textContent='Register unavailable';tableSlot.replaceChildren(message(error.message+' No current results are shown.',true));foot.replaceChildren(button('Try again',()=>void load()));if(error.status===401)void render();}
     }
@@ -310,7 +334,7 @@ async function register(view, kind) {
       const row = el('tr'); row.dataset.id = item.id; row.classList.toggle('selected', !matchMedia('(max-width:800px)').matches && item.id === state.selected);
       const first = el('td'); const control = link('',`${typeOf(kind)}/${item.id}`,'row-open'); control.setAttribute('aria-label', `Open ${nameOf(item)}`);
       const text = el('span'); text.append(el('span', nameOf(item), 'row-title'), ...(['people','clients','organisations'].includes(kind)&&recordDirectoryStatus(item)!=='current'?[el('small',recordDirectoryStatus(item)==='inactive'?'Inactive':'Needs review')]:[]), el('span', kind === 'projects' ? `${item.reference}` : kind === 'clients' ? item.person.email : kind === 'people' ? item.email : item.description, 'row-sub'));
-      if (kind === 'clients' || kind === 'people') { const identity = el('span', undefined, 'name-cell'); identity.append(avatar(nameOf(item)), text); control.append(identity); } else control.append(text); first.append(control); {const previewButton=button('Quick view',()=>choose(item),'text-button row-preview');previewButton.setAttribute('aria-label','Preview '+nameOf(item));first.append(previewButton);} row.append(first);
+      if (kind === 'clients' || kind === 'people') { const identity = el('span', undefined, 'name-cell'); identity.append(avatar(nameOf(item)), text); control.append(identity); } else control.append(text); first.append(control); {const previewButton=button('Quick view',()=>choose(item),'text-button row-preview');previewButton.setAttribute('aria-label','Quick view for '+nameOf(item));first.append(previewButton);} row.append(first);
       if (kind === 'projects') { row.append(el('td', item.clientName)); const s = el('td'); s.append(projectStatus(item)); row.append(s, el('td', item.status==='closed'?'—':date(item.dueDate), 'optional-col')); }
       else if (kind === 'clients') row.append(el('td', String(item.projects.length)));
       else if(kind==='organisations')row.append(el('td',item.roles?.join(', ')||item.role||'Not recorded'),el('td',item.category||'Not specified'),el('td',String(item.projects.length))); else row.append(el('td',item.role),el('td',String(item.projects.length)));
@@ -348,21 +372,83 @@ async function client(view,id){
   const c=await api('clients/'+id),person=await api('people/'+c.person.id);await contactRecord(view,person,c);
 }
 async function contactRecord(view,person,c=null){
-  view.classList.add('contact-workspace');view.dataset.recordContext=person.name+' · '+person.id;view.append(link('← Back to people','people','breadcrumb'));
-  const grid=el('div',undefined,'detail-layout contact-detail-layout'),left=el('div'),right=el('div');
-  const {profile}=await renderProfileDetails(left,person,{client:c});
+  const [route,recordId,requestedSection]=location.hash.split('/');
+  const recordHash=route+'/'+recordId;
+  view.classList.add('contact-workspace','admin-workspace');
+  view.dataset.recordContext=person.name+' · '+person.id;
+  view.append(link('← Back to people','people','breadcrumb'));
   const header=el('div',undefined,'record-header contact-header'),identity=el('div'),roles=el('div',undefined,'contact-header-roles'),state=el('div',undefined,'contact-header-status');
   identity.append(el('div','Person record','eyebrow'),el('h1',person.name));roles.append(el('strong',(person.roles?.length??1)>1?'Roles':'Role'),contactRoles(person),link('Edit roles & membership','edit-person/'+person.id+'/roles','text-button'));
-  state.append(el('strong','Status'),el('span',DIRECTORY_STATUSES.find(([key])=>key===profile.contact.directoryStatus)?.[1]||'Not recorded','contact-status-value'));
   header.append(identity,roles,state);if(c)header.append(link('New enquiry','new-project/'+c.id,'button primary'));view.append(header);
-  if(c){const contacts=panel('Referrers, carers & other contacts');contacts.append(el('p','People linked to this client across their work. Project-specific contacts are recorded separately on each project.','field-help'));addClientContactActions(contacts,c);left.append(contacts);}
+
+  const technician=person.technician||(person.roles??[person.role]).includes('Technician');
+  let credentials;
   if(person.technician){
-    await renderTechnicianLocation(left,person.id);try{await renderCredentials(left,person.id);}catch(error){if(error.status!==403)throw error;left.append(message('Qualifications and clearances are restricted to authorised staff.'));}
-    const tech=panel('Technician details');tech.append(details([['Skills',person.technician.skills.join(', ')||'Not recorded'],['General allocation status',person.technician.availability==='unknown'?'Not recorded':cap(person.technician.availability)]]),el('p','General allocation status is separate from dated calendar entries. Check the dates before assigning work.','field-help'),link('View calendar availability','availability/'+person.id,'button secondary'));left.append(tech);
+    try{credentials=await api('people/'+person.id+'/credentials');}
+    catch(error){if(error.status!==403)throw error;}
   }
-  right.append(projectLinks(c?.projects??person.projects));
-  if(c){const related=relationships(c.relationships);related.querySelector('h2').textContent='Contacts linked through projects';right.append(related);}
-  grid.append(left,right);view.append(grid);
+  const groups=[['overview','Overview'],['details','Contact details'],['projects','Projects']];
+  if(c)groups.push(['contacts','Contacts']);
+  if(technician)groups.push(['technician','Technician']);
+  if(credentials)groups.push(['qualifications','Qualifications & clearances']);
+  if(c)groups.push(['history','History']);
+  const sections=adminSections(view,'Person record sections',groups,{
+    selected:requestedSection==='qualifications'&&technician&&!credentials?'technician':requestedSection,
+    onSelect(key){
+      if(view.isConnected)history.replaceState(history.state,'',recordHash+(key==='overview'?'':'/'+key));
+    }
+  });
+  const panels=sections.panels;
+  function openSection(key){
+    sections.select(key);
+    document.getElementById(panels.get(key).getAttribute('aria-labelledby'))?.focus();
+  }
+  const overview=el('div',undefined,'detail-layout contact-detail-layout'),facts=el('div'),quickLinks=el('div');
+  overview.append(facts,quickLinks);panels.get('overview').append(overview);
+  const technicianGrid=technician?el('div',undefined,'person-technician-panels'):null;
+  if(technicianGrid)panels.get('technician').append(technicianGrid);
+  const {profile}=await renderProfileDetails(facts,person,{
+    client:c,editorHost:panels.get('details'),capabilitiesHost:technicianGrid,
+    onEdit:()=>openSection('details'),onSaved:()=>sections.select('overview')
+  });
+  state.append(el('strong','Status'),el('span',DIRECTORY_STATUSES.find(([key])=>key===profile.contact.directoryStatus)?.[1]||'Not recorded','contact-status-value'));
+
+  const linkedProjects=new Map(person.projects.map(project=>[project.id,project]));
+  for(const project of c?.projects??[])linkedProjects.set(project.id,project);
+  const projects=[...linkedProjects.values()];
+  const previewLimit=2;
+  const preview=projectLinks(projects,previewLimit);
+  if(projects.length>previewLimit)preview.append(button('View all projects',()=>openSection('projects'),'text-button'));
+  quickLinks.append(preview);
+  panels.get('projects').append(projectLinks(projects));
+  if(c){
+    const contacts=panel('Referrers, carers & other contacts');
+    contacts.append(el('p','People linked to this client across their work. Project-specific contacts are recorded separately on each project.','field-help'));
+    addClientContactActions(contacts,c);
+    const connections=rows=>{
+      const box=relationships(rows);
+      box.querySelector('h2').textContent='Contacts linked through projects';
+      return box;
+    };
+    const contactGrid=el('div',undefined,'detail-layout contact-detail-layout');
+    contactGrid.append(contacts,connections(c.relationships));panels.get('contacts').append(contactGrid);
+    if(c.relationships.length){
+      const related=connections(c.relationships.slice(0,previewLimit));
+      if(c.relationships.length>previewLimit)related.append(button('View all contacts',()=>openSection('contacts'),'text-button'));
+      quickLinks.append(related);
+    }
+    panels.get('history').append(clientHistory(c));
+  }
+  if(person.technician){
+    const host=technicianGrid;
+    const tech=panel('Technician details');
+    tech.append(details([['Skills',person.technician.skills.join(', ')||'Not recorded'],['General allocation status',person.technician.availability==='unknown'?'Not recorded':cap(person.technician.availability)]]),el('p','General allocation status is separate from dated calendar entries. Check the dates before assigning work.','field-help'),link('View calendar availability','availability/'+person.id,'button secondary'));
+    host.prepend(tech);await renderTechnicianLocation(host,person.id);
+    if(credentials){
+      const due=renderCredentials(panels.get('qualifications'),person.id,credentials);
+      if(due.length)quickLinks.prepend(button('Credentials need attention',()=>openSection('qualifications'),'secondary'));
+    }else host.append(message('Qualifications and clearances are restricted to authorised staff.'));
+  }
 }
 function auditPanel(p,operationsPromise,managed=false) {
   const names=new Map([[p.id,p.reference+' · '+p.title],[p.clientId,p.clientName],...p.relationships.map(r=>[r.id,r.name])]);
@@ -382,7 +468,7 @@ function auditPanel(p,operationsPromise,managed=false) {
 }
 
 async function project(view, id) {
-  let tab = location.hash.split('/')[2]==='costs'?'Costs & invoices':projectTabs.get(id)??'Overview'; let editMode = drafts.has(id); let success = '';
+  let tab = location.hash.split('/')[2]==='costs'?'Costs & invoices':projectTabs.get(id)??history.state?.projectSection??'Overview'; let editMode = drafts.has(id); let success = '';
   const operationsPromise=api(`projects/${id}/operations`);
   const [projectRecord,projectOperations,projectLocation,adminDetails,adminOptions,workPlan,currentLifecycle,financeStatus]=await Promise.all([
     api(`projects/${id}`),operationsPromise,api(`projects/${id}/location`),api(`projects/${id}/admin-details`),
@@ -440,8 +526,10 @@ async function project(view, id) {
   documentPane.append(documentLibrary);view.append(documentPane);
   async function loadDocumentLibrary(){
     const library=el('div');
-    renderFinancePack(library,p,lifecycle,{expanded:true,library:true,adminDetails,openAssessment:()=>navigate('Task')});
-    await renderAssessmentTemplateDownloads(library,{onlyWhenAvailable:true});
+    const assessmentFiles=lifecycle.state?.assessmentPack?await api('projects/'+id+'/attachments'):null;
+    renderFinancePack(library,p,lifecycle,{expanded:true,library:true,adminDetails,assessmentFiles,openAssessment:()=>navigate('Task')});
+    try{await renderAssessmentTemplateDownloads(library,{slot:adminDetails?.programme==='FW'?'clinic':'general'});}
+    catch{library.append(el('p','The current blank form could not be loaded. Reopen this section to try again.','message error'));}
     documentLibrary.replaceChildren(...library.childNodes);
   }
   if(!recordPane.children.length){const empty=panel('Workflow history');empty.append(el('p','No workflow decisions have been recorded for this project yet. Operator notes are in Case notes; technical changes are in Audit trail.'));recordPane.append(empty);}
@@ -555,22 +643,26 @@ async function project(view, id) {
     const original=editPane.querySelector('.website-referral-readback');
     if(original){original.open=true;original.querySelector('summary')?.focus();}
   },'text-button'));
-  const context=el('details',undefined,'project-context-details');context.append(el('summary','More project information'),details([['Coordinator',adminOptions.coordinators.find(a=>a.id===adminDetails.coordinatorAccountId)?.displayName||(adminDetails.coordinatorAccountId?'Previously assigned account':'Not assigned')],['Skills needed',p.coordination?.requiredSkills?.join(', ')||'Not specified'],...(p.status==='closed'?[]:[['Target date',date(p.dueDate)]]),['Work location',[projectLocation.address,projectLocation.suburb,projectLocation.postcode].filter(Boolean).join(', ')||'Not recorded']]));brief.append(context);if(adminDetails.documentFolderUrl){const folder=el('a','Open project document folder','text-button');folder.href=adminDetails.documentFolderUrl;folder.target='_blank';folder.rel='noopener noreferrer';brief.append(folder);}
+  const context=panel('More project information');
+  const contextHeading=context.querySelector('h2');contextHeading.tabIndex=-1;
+  context.append(details([['Coordinator',adminOptions.coordinators.find(a=>a.id===adminDetails.coordinatorAccountId)?.displayName||(adminDetails.coordinatorAccountId?'Previously assigned account':'Not assigned')],['Skills needed',p.coordination?.requiredSkills?.join(', ')||'Not specified'],...(p.status==='closed'?[]:[['Target date',date(p.dueDate)]]),['Work location',[projectLocation.address,projectLocation.suburb,projectLocation.postcode].filter(Boolean).join(', ')||'Not recorded']]));editPane.append(context);
+  brief.append(button('More project information',async()=>{await navigate('Edit details');contextHeading.focus();},'text-button'));
+  if(adminDetails.documentFolderUrl){const folder=el('a','Open project document folder','text-button');folder.href=adminDetails.documentFolderUrl;folder.target='_blank';folder.rel='noopener noreferrer';brief.append(folder);}
   const quickActions=el('div',undefined,'project-overview-links');quickActions.append(button('Edit contacts & referrer',()=>navigate('Contacts'),'primary'),link('Edit team','coordination/'+id+'/team','text-button'),link('Edit funding','coordination/'+id+'/funding','text-button'),button('Edit project details',async()=>{editMode=true;await navigate('Edit details');content.querySelector('[name=summary]')?.focus();},'text-button'),button('Print project summary',()=>printProjectSummary(p,projectOperations,lifecycle),'text-button'));brief.append(quickActions);brief.classList.add('project-home-brief');
   const finance=panel('Finance status');finance.classList.add('project-finance-summary');
   const money=value=>new Intl.NumberFormat('en-AU',{style:'currency',currency:'AUD'}).format(value/100),fullDate=value=>value?new Intl.DateTimeFormat('en-AU',{timeZone:'Australia/Adelaide',day:'numeric',month:'short',year:'numeric'}).format(new Date(value.includes('T')?value:value+'T12:00:00Z')):'Not recorded';
   const clearance=state?.financeClearance,lastPayment=[...(workPlan.payments??[])].sort((a,b)=>b.receivedOn.localeCompare(a.receivedOn))[0];
   const statusFacts=financeStatusRows(lifecycle,financeStatus);
   finance.append(details(statusFacts),button('Review finance status',()=>navigate('Finance status'),'primary'));
-  const otherFinance=el('details',undefined,'project-context-details');otherFinance.append(el('summary','Other finance records'));
+  const otherFinance=panel('Other finance records');
   const financeStateFacts=state?.schema===2?[['Client payment resolution',state.financeFinalisation?.clientPaymentResolved?'Resolved by finance':'Not confirmed'],['Technician payment resolution',state.financeFinalisation?.technicianPaymentResolved?'Resolved by finance':'Not confirmed']]:[['Finance clearance',clearance?.status==='paid'?'Payment confirmed':clearance?.status==='exempt'?'Authorised exemption':'Not recorded'],['Finance confirmation date',fullDate(clearance?.confirmedOn)]];
   const invoiceRequiredValue=el('span',p.invoiceRequired?'Yes':'No');
   otherFinance.append(details([['Quote saved',fullDate(quote?.at)],...financeStateFacts,['Latest recorded receipt',fullDate(lastPayment?.receivedOn)],['Invoice required',invoiceRequiredValue]]));
-  finance.append(otherFinance,button('View costs & invoices',()=>navigate('Costs & invoices'),'text-button'));
+  finance.append(button('View costs & invoices',()=>navigate('Costs & invoices'),'text-button'));
   const financeReadback=panel('Finance status');
   financeReadback.append(details(statusFacts),el('p','Choose Invoice Before Build when preparing the quote in Workflow. Record client approval, the cost return and the Finance handoff there as well.','field-help'),button('Open project workflow',()=>navigate('Task'),'secondary'));
   if(memberMode)financeReadback.append(button('Manage technician returns',()=>navigate('Cost returns'),'secondary'));
-  financePane.append(financeReadback);
+  financePane.append(financeReadback,otherFinance);
   let financeEditorLoading;
   function loadFinanceEditor(){
     if(!financeEditorLoading)financeEditorLoading=(async()=>{
@@ -683,7 +775,7 @@ async function project(view, id) {
     // before presenting its editors or audit history with that new version.
     if(noteSaved&&name!=='Overview'){
       projectTabs.set(id,name);
-      if(location.hash.endsWith('/costs'))history.replaceState(null,'','#project/'+id);
+      if(location.hash.endsWith('/costs'))history.replaceState(history.state,'','#project/'+id);
       await render();
       const pane=main.querySelector('#project-focused-pane');
       if(location.hash.split('/')[1]===id&&pane?.dataset.projectSection===name){
@@ -712,7 +804,11 @@ async function project(view, id) {
     return destination;
   }
   function draw(){
-    projectTabs.set(id,tab);header.querySelector('h1').textContent=p.title;header.querySelector('.eyebrow').replaceChildren(el('small','Project no.'),el('strong',p.reference,'project-number'));invoiceRequiredValue.textContent=p.invoiceRequired?'Yes':'No';meta.replaceChildren();
+    projectTabs.set(id,tab);
+    if(view.isConnected&&location.hash.split('/').slice(0,2).join('/')==='#project/'+id&&history.state?.projectSection!==tab){
+      history.replaceState({...history.state,projectSection:tab},'');
+    }
+    header.querySelector('h1').textContent=p.title;header.querySelector('.eyebrow').replaceChildren(el('small','Project no.'),el('strong',p.reference,'project-number'));invoiceRequiredValue.textContent=p.invoiceRequired?'Yes':'No';meta.replaceChildren();
     const recordStatus=registerStatus({status:p.status,onHold:projectOperations.onHold||projectOperations.clientStopped,cancelled:Boolean(state?.cancellation||p.cancelled)});
     const headerFacts=[
       ['Status',recordStatus,'Project status'],
@@ -806,22 +902,80 @@ async function project(view, id) {
 async function entity(view,type,id){
   const item=await api(`${pathOf(type)}/${id}`);
   if(type==='person'){const c=item.clientId?await api('clients/'+item.clientId):null;await contactRecord(view,item,c);return;}
+  view.classList.add('admin-workspace','contact-workspace');
   view.append(link('← Back to organisations','organisations','breadcrumb'));
-  const meta=el('div',undefined,'record-meta');meta.append(el('span',item.roles?.join(' · ')??item.role));recordHeader(view,'Organisation record',item.name,meta);
+  const meta=el('div',undefined,'record-meta');
+  const statusLabel=DIRECTORY_STATUSES.find(([key])=>key===recordDirectoryStatus(item))?.[1]||'Not recorded';
+  meta.append(el('span',item.roles?.join(' · ')||item.role),el('span','Status: '+statusLabel));
+  recordHeader(view,'Organisation record',item.name,meta,link('Edit organisation','edit-organisation/'+id,'button secondary'));
+  const sections=adminSections(view,'Organisation record sections',[['overview','Overview'],['projects','Projects']],{
+    selected:location.hash.split('/')[2],
+    onSelect(key){if(view.isConnected)history.replaceState(history.state,'','#organisation/'+id+(key==='overview'?'':'/'+key));}
+  });
   let website='Not recorded';try{const url=new URL(item.website);if(['https:','http:'].includes(url.protocol)&&!url.username&&!url.password){website=el('a',item.website);website.href=url.href;website.target='_blank';website.rel='noopener noreferrer';}}catch{}
-  const grid=el('div',undefined,'detail-layout'),left=el('div'),info=panel('About this organisation');info.append(el('p',item.description,'record-summary'),details([['Roles',item.roles?.join(', ')||item.role||'Not recorded'],['Category (optional grouping)',item.category||'Not specified'],['Website',website],['Phone',item.phone||'Not recorded'],['Email',item.email||'Not recorded'],['NDIS provider number',item.ndisProviderNumber||'Not recorded'],['Contact name',item.contactName||'Not recorded'],['Record status',DIRECTORY_STATUSES.find(([key])=>key===recordDirectoryStatus(item))?.[1]]]),link('Edit organisation','edit-organisation/'+id,'button secondary'));left.append(info);grid.append(left,projectLinks(item.projects));view.append(grid);
+  const grid=el('div',undefined,'detail-layout contact-detail-layout'),info=panel('About this organisation');
+  if(item.description)info.append(el('p',item.description,'record-summary'));
+  info.append(details([['Contact name',item.contactName||'Not recorded'],['Phone',item.phone||'Not recorded'],['Email',item.email||'Not recorded'],['Website',website],['Category (optional grouping)',item.category||'Not specified'],['NDIS provider number',item.ndisProviderNumber||'Not recorded']]));
+  const preview=projectLinks(item.projects,2);
+  if(item.projects.length>2)preview.append(button('View all projects',()=>{
+    sections.select('projects');
+    document.getElementById(sections.panels.get('projects').getAttribute('aria-labelledby')).focus();
+  },'text-button'));
+  grid.append(info,preview);
+  sections.panels.get('overview').append(grid);
+  sections.panels.get('projects').append(projectLinks(item.projects));
 }
-const contactJourneyRoutes=new Set(['client','person','organisation','edit-organisation','organisation-category','edit-person','client-details','link-contact','link-referrer','availability']);
-let contactProjectReturn='';
+const recordRouteNames={
+  project:'project', person:'person record', client:'client record', organisation:'organisation',
+  projects:'projects', people:'people', organisations:'organisations', search:'search results',
+  reports:'reports', reviews:'projects due for review', availability:'availability'
+};
+const recordViews=new Set(['project','person','client','organisation','availability']);
+const editViews=new Set(['edit-person','edit-organisation','organisation-category','client-details','link-contact','link-referrer']);
+let recordTrail=history.state?.recordTrail??[];
+const trailRoute=entry=>typeof entry==='string'?entry:entry?.route;
+let draftReturnTrail;
+let returnFocusHref='';
 function trackContactOrigin(oldHash,newHash){
-  const oldRoute=oldHash.replace(/^#/,''),nextRoute=newHash.replace(/^#/,'').split('/')[0];
-  if(oldRoute.startsWith('project/')&&contactJourneyRoutes.has(nextRoute))contactProjectReturn=oldRoute;
-  else if(!contactJourneyRoutes.has(nextRoute))contactProjectReturn='';
+  const previous=oldHash.slice(1),next=newHash.slice(1);
+  const [oldKind,oldId]=previous.split('/'),[kind,id]=next.split('/');
+  returnFocusHref=editViews.has(oldKind)&&recordViews.has(kind)?oldHash:'';
+  const resumed=draftReturnTrail;
+  draftReturnTrail=null;
+  if(!id||(!recordViews.has(kind)&&!editViews.has(kind))){recordTrail=[];return;}
+  if(resumed?.route===next){
+    recordTrail=resumed.trail;
+    history.replaceState({...history.state,recordTrail},'');
+    return;
+  }
+  // Each history entry owns its path back. Browser Back, Forward and refresh use that same path.
+  if(Array.isArray(history.state?.recordTrail)){
+    recordTrail=history.state.recordTrail;
+    if(kind==='project'&&history.state.projectSection)projectTabs.set(id,history.state.projectSection);
+    return;
+  }
+  const ancestor=recordTrail.findIndex(entry=>{
+    const [parentKind,parentId]=trailRoute(entry).split('/');
+    return kind===parentKind&&id===parentId;
+  });
+  if(ancestor!==-1){
+    const parent=recordTrail[ancestor];
+    if(kind==='project'&&parent.section)projectTabs.set(id,parent.section);
+    recordTrail=recordTrail.slice(0,ancestor);
+  }
+  else if(recordRouteNames[oldKind]&&(oldKind!==kind||oldId!==id)){
+    recordTrail=[...recordTrail,{route:previous,...(oldKind==='project'?{section:projectTabs.get(oldId)}:{})}];
+  }
+  else if(!editViews.has(oldKind)&&oldKind!==kind)recordTrail=[];
+  history.replaceState({...history.state,recordTrail},'');
 }
 function showContactReturn(view,route){
-  if(!contactProjectReturn||!contactJourneyRoutes.has(route))return;
-  const back=link('← Back to project',contactProjectReturn,'breadcrumb');
-  const existing=view.querySelector('a.breadcrumb[href="#people"]');if(existing)existing.replaceWith(back);else view.prepend(back);
+  const parent=trailRoute(recordTrail.at(-1));
+  if(!parent||!recordViews.has(route)||!view.querySelector('h1'))return;
+  const existing=view.querySelector('a.breadcrumb');
+  if(existing?.hash==='#'+parent)return;
+  const back=link('← Back to '+recordRouteNames[parent.split('/')[0]],parent,'breadcrumb');
+  if(existing)existing.replaceWith(back);else view.prepend(back);
 }
 function outlineEditActions(view){applyActionStyles(view);}
 async function render() {
@@ -831,18 +985,18 @@ async function render() {
   const [route = 'projects', raw = ''] = (location.hash.slice(1) || 'projects').split('/'); const view = el('div');
   // Keep the incoming route connected for its renderers, but reveal it in one step.
   const loading=el('p','Loading workspace…','loading');loading.setAttribute('role','status');view.hidden=true;view.inert=true;main.replaceChildren(loading,view);main.setAttribute('aria-busy','true');
-  const active = ({ project: 'projects', client: 'people', person: 'people', organisation: 'organisations', 'organisation-category':'organisations','new-organisation':'organisations','edit-organisation':'organisations', clients:'people', dashboard: 'projects', 'new-person': 'people', 'edit-person': 'people', 'new-client': 'people', 'new-project': 'projects', 'link-referrer':'people', 'link-contact':'people', coordination: 'projects', operations:'projects',documents:'projects','client-details':'people' })[route] ?? route;
+  const active = ({ project: 'projects', client: 'people', person: 'people', organisation: 'organisations', 'organisation-category':'organisations','new-organisation':'organisations','edit-organisation':'organisations', clients:'people', dashboard: 'projects', reviews:'projects', 'review-queue':'projects', 'new-person': 'people', 'edit-person': 'people', 'new-client': 'people', 'new-project': 'projects', 'link-referrer':'people', 'link-contact':'people', coordination: 'projects', operations:'projects',documents:'projects','client-details':'people' })[route] ?? route;
   document.querySelectorAll('[data-nav]').forEach(a => { if (a.dataset.nav === active) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   try {
     const arg = decodeURIComponent(raw);
-    if(route==='accounts') await renderAccounts(view);
+    if(route==='accounts') await renderAccounts(view,value=>{saving=value;});
     else if(route==='reports') await renderReports(view);
     else if(route==='reviews') await reviews(view);
     else if(route==='settings') await renderSettings(view);
-    else if (route==='client-details') await renderClientDetails(view,arg,{announce,setSaving:value=>{saving=value;},request:async(path,method='GET',body)=>{const response=await fetch('/api/'+path,{method,...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});const data=await response.json();if(!response.ok){const e=Error(data.error);e.status=response.status;throw e;}return data;}});
-    else if(route==='availability') await renderAvailability(view,arg,()=>ticket===renderVersion);
+    else if (route==='client-details') await renderClientDetails(view,arg,{announce,recordReturn:trailRoute(recordTrail.at(-1)),setSaving:value=>{saving=value;},request:async(path,method='GET',body)=>{const response=await fetch('/api/'+path,{method,...(body?{headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});const data=await response.json();if(!response.ok){const e=Error(data.error);e.status=response.status;throw e;}return data;}});
+    else if(route==='availability') await renderAvailability(view,arg,()=>ticket===renderVersion,value=>{saving=value;});
     else if(await renderOperations(view,route,arg)) { /* Case workspace supplied. */ }
-    else if (await renderWorkflow(view, route, arg)) { /* Workflow view supplied. */ }
+    else if (await renderWorkflow(view, route, arg,{recordReturn:trailRoute(recordTrail.at(-1))})) { /* Workflow view supplied. */ }
     else if (['projects', 'clients', 'people', 'organisations'].includes(route)) await register(view, route==='clients'?'people':route);
     else if (route === 'dashboard') await register(view, 'projects');
     else if (route === 'search') await search(view, arg);
@@ -851,7 +1005,11 @@ async function render() {
     else if (route === 'person' || route === 'organisation') await entity(view, route, arg);
     else view.append(heading('Page not found', 'Return to your workspace to continue.'), link('Open projects', 'projects', 'button primary'));
   } catch (error) { view.replaceChildren(heading('Unable to load this view', 'Your unsaved project drafts are retained in this browser tab.'), message(error.status ? error.message : 'Check that the local application and database are running, then try again.', true), button('Try again', render, 'primary'), link('Back to projects', 'projects', 'text-button')); }
-  if (ticket === renderVersion) { showContactReturn(view,route);renderProjectDraftReturn(view,route);outlineEditActions(view);loading.remove();view.hidden=false;view.inert=false;main.removeAttribute('aria-busy'); main.focus({ preventScroll: true }); window.scrollTo(0, 0); document.title = `TADSA · ${view.querySelector('h1')?.textContent ?? 'Workspace'}`;refreshDraftReview();if(requestedDraftReview){revealDraftForm(requestedDraftReview);requestedDraftReview=null;} }
+  if (ticket === renderVersion) { showContactReturn(view,route);renderProjectDraftReturn(view,route);outlineEditActions(view);loading.remove();view.hidden=false;view.inert=false;main.removeAttribute('aria-busy'); window.scrollTo(0, 0);
+    const sourceAction=returnFocusHref&&[...view.querySelectorAll('a[href]')].find(a=>a.hash===returnFocusHref&&a.getClientRects().length);
+    returnFocusHref='';
+    if(sourceAction)sourceAction.focus();else main.focus({preventScroll:true});
+    document.title = `TADSA · ${view.querySelector('h1')?.textContent ?? 'Workspace'}`;refreshDraftReview();if(requestedDraftReview){revealDraftForm(requestedDraftReview);requestedDraftReview=null;} }
 }
 // Debounced live suggestions keep focus in the field and reject stale responses.
 const searchForm=document.querySelector('#global-search');
@@ -868,8 +1026,18 @@ document.querySelector('#global-search').addEventListener('submit', event => { e
 document.querySelector('.skip').addEventListener('click', event => { event.preventDefault(); main.focus(); });
 window.addEventListener('keydown', event => { if (document.documentElement.dataset.authState==='ready' && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); if(drawerOpen)setDrawer(false,false);globalInput.focus(); globalInput.select(); } });
 window.addEventListener('hashchange', event => { if (saving) { history.replaceState(null, '', new URL(event.oldURL).hash || '#projects'); announce('Your changes are saving. Please wait before leaving this record.'); const pending = main.querySelector('.message'); if (pending) pending.textContent = 'Your changes are saving. Please wait before leaving this record.'; return; } trackContactOrigin(new URL(event.oldURL).hash,location.hash);if(announcementRoute!==(location.hash||'#projects')){announcement.textContent='';document.querySelector('.save-toast')?.remove();clearTimeout(toastTimer);} render(); });
-window.addEventListener('beforeunload', event => { if(sessionEnded||workspaceRestored)return; if (drafts.size || workflowHasDrafts() || operationsHaveDrafts() || careHasDrafts() || clientDetailsHasDrafts() || saving) { event.preventDefault(); event.returnValue = ''; } });
-installDraftReview(main,async item=>{if(saving){announce('Please wait for saving to finish.');return;}item.restore?.();requestedDraftReview=item.token;const parts=(item.route||'projects').split('/');if(parts[0]==='project'&&item.section)projectTabs.set(parts[1],item.section);const target='#'+(item.route||'projects');if(location.hash===target)await render();else location.hash=target;});
+window.addEventListener('beforeunload', event => { if(sessionEnded||workspaceRestored)return; if (hasUnsavedWork() || saving) { event.preventDefault(); event.returnValue = ''; } });
+installDraftReview(main,async item=>{if(saving){announce('Please wait for saving to finish.');return;}item.restore?.();
+  const personRoute=/^(?:person|client)\/[^/]+/.exec(item.route||'')?.[0];
+  const samePerson=personRoute&&location.hash.slice(1).split('/').slice(0,2).join('/')===personRoute;
+  if((samePerson||item.route==='settings'&&location.hash==='#settings')&&revealDraftForm(item.token))return;
+  requestedDraftReview=item.token;const parts=(item.route||'projects').split('/');if(parts[0]==='project'&&item.section)projectTabs.set(parts[1],item.section);const target='#'+(item.route||'projects');
+  if(location.hash===target)await render();
+  else{
+    if(Array.isArray(item.recordTrail))draftReturnTrail={route:item.route,trail:item.recordTrail};
+    location.hash=target;
+  }
+});
 render();
 // The desktop rail becomes a focus-contained navigation drawer on small screens.
 const drawer=document.querySelector('#workspace-navigation'),drawerToggle=document.querySelector('#navigation-toggle'),drawerClose=document.querySelector('#navigation-close'),backdrop=document.querySelector('#navigation-backdrop'),mobileMedia=matchMedia('(max-width:800px)');

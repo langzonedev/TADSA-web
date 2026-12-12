@@ -1,114 +1,548 @@
-import {node,action,link,notice,request,field,editor} from './project-care.js';
-const localDay=date=>`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
-const move=(day,n)=>{const d=new Date(day+'T12:00:00');d.setDate(d.getDate()+n);return localDay(d);};
-const dateOf=day=>new Date(day+'T12:00:00');
-const state={technician:'all',scale:'week',date:localDay(new Date())};
-let selectedCalendar=null,resetOnEntry=false;
-window.addEventListener('hashchange',event=>{if(new URL(event.oldURL).hash.startsWith('#availability')&&!location.hash.startsWith('#availability'))resetOnEntry=true;});
-const statuses={available:['✓','Available'],limited:['◐','Limited availability'],unavailable:['×','Unavailable'],unknown:['?','Not recorded']};
-function range(){
- const d=dateOf(state.date),year=d.getFullYear();
- if(state.scale==='week'){const start=move(state.date,-((d.getDay()+6)%7));return [start,move(start,6)];}
- if(state.scale==='month')return [localDay(new Date(year,d.getMonth(),1)),localDay(new Date(year,d.getMonth()+1,0))];
- return [state.date,`${year}-12-31`];
+import {node, action, link, notice, request, field} from './project-care.js';
+import {registerDraftSource, trackDraftForm, refreshDraftReview} from './draft-review.js';
+import {availabilityRangeError, maxAvailabilityChanges} from './availability-batch.js';
+
+const statuses = {
+  available: ['✓', 'Available'],
+  limited: ['◐', 'Limited availability'],
+  unavailable: ['×', 'Unavailable'],
+  unknown: ['?', 'Not recorded']
+};
+const shortDate = new Intl.DateTimeFormat('en-AU', {day:'numeric', month:'short', year:'numeric'});
+const dateOf = day => new Date(day + 'T12:00:00');
+const format = day => shortDate.format(dateOf(day));
+const localDay = date => [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
+function move(day, offset) {
+  const date = dateOf(day);
+  date.setDate(date.getDate()+offset);
+  return localDay(date);
 }
-export async function renderAvailability(view,personId,isCurrent=()=>true){
- if(personId)state.technician=personId;else if(resetOnEntry){state.technician='all';selectedCalendar=null;}resetOnEntry=false;
- const technicians=await request('technicians');if(!isCurrent())return;
- const people=[...technicians.items].sort((a,b)=>a.name.localeCompare(b.name,'en-AU'));
- if(state.technician!=='all'&&!people.some(t=>t.id===state.technician))state.technician='all';
- view.classList.add('availability-workspace');
- view.append(node('h1','Calendar availability'),node('p','Select dates, choose a status, then save. Check general allocation as well before assigning work.','subtitle'));
- const controls=node('div',null,'availability-controls'),board=node('section',null,'availability-timeline'),forms=node('section',null,'availability-editor');view.append(controls,forms,board);
- const person=field(controls,'Technician',state,'technician','text',[['all','All technicians'],...people.map(t=>[t.id,t.name])]);
- const all=action('Show all technicians',()=>{state.technician='all';person.value='all';selectedCalendar=null;if(location.hash.startsWith('#availability/'))history.replaceState(null,'','#availability');draw();});controls.append(all);
- const scale=field(controls,'View',state,'scale','text',[['week','Week'],['month','Month'],['year','Year']]);
- const date=field(controls,'Date',state,'date','date');date.min='1900-01-01';date.max='9998-12-31';
- const arrows=node('div',null,'actions availability-period-controls');
- const changePeriod=n=>{const previousDate=state.date,d=dateOf(state.date);if(state.scale==='week')state.date=move(state.date,n*7);else if(state.scale==='month')state.date=localDay(new Date(d.getFullYear(),d.getMonth()+n,1));else state.date=localDay(new Date(d.getFullYear()+n,0,1));if(state.date<'1900-01-01'||state.date>'9998-12-31'){state.date=previousDate;return;}date.value=state.date;draw();};
- arrows.append(action('← Previous',()=>changePeriod(-1)),action('Today',()=>{state.date=localDay(new Date());date.value=state.date;draw();}),action('Next →',()=>changePeriod(1)));controls.append(arrows);let pickingRange=false,rangeStart=null;const rangeButton=action('Select date range',()=>{pickingRange=!pickingRange;rangeStart=null;rangeButton.setAttribute('aria-pressed',String(pickingRange));rangeButton.textContent=pickingRange?'Cancel range selection':'Select date range';rangeHint.hidden=!pickingRange;rangeHint.textContent=pickingRange?'Select the first day, then the last day in the same technician’s row.':'';});rangeButton.setAttribute('aria-pressed','false');controls.append(rangeButton);const rangeHint=node('p','','field-help');rangeHint.hidden=true;rangeHint.setAttribute('role','status');view.insertBefore(rangeHint,forms);const help=node('details',null,'availability-help');help.append(node('summary','Calendar help'),node('p','Select one day, drag across days with a mouse, or use Select date range to choose the first and last dates. Shift + click also selects a range. Unrecorded dates are unknown. Check both calendar dates and general allocation before assigning work. Scroll the calendar horizontally for more dates.','field-help'));view.append(help);
- const legend=node('div',null,'availability-legend availability-status-controls');legend.setAttribute('role','group');legend.setAttribute('aria-label','Set availability for selected dates');const statusButtons=new Map();let activeEditor=null;
- const selectionHelp=node('p','Select a technician’s dates to enable these status buttons.','availability-selection-help');selectionHelp.setAttribute('role','status');
- for(const [key,[symbol,label]]of Object.entries(statuses)){const b=action(`${symbol} ${label}`,()=>{if(!activeEditor||activeEditor.d.pending)return;activeEditor.statusControl.value=key;activeEditor.statusControl.dispatchEvent(new Event('change',{bubbles:true}));});b.className='availability-status '+key;b.dataset.actionStyle='navigation';b.setAttribute('aria-label','Set '+label.toLowerCase());b.setAttribute('aria-pressed','false');b.disabled=true;statusButtons.set(key,b);legend.append(b);}
- const statusArea=node('div',null,'availability-status-area');statusArea.append(legend,selectionHelp);view.insertBefore(statusArea,forms);
- const resetCells=()=>board.querySelectorAll('button[data-day]').forEach(x=>{for(const key of Object.keys(statuses))x.classList.toggle(key,key===x.dataset.savedStatus);x.textContent=statuses[x.dataset.savedStatus]?.[0]||'?';x.title=x.dataset.savedTitle;x.setAttribute('aria-label',x.dataset.savedLabel);x.classList.remove('availability-draft');});
- const disableStatusButtons=()=>{activeEditor=null;for(const b of statusButtons.values()){b.disabled=true;b.setAttribute('aria-pressed','false');}selectionHelp.textContent='Select a technician’s dates to enable these status buttons.';};
- const calendars=new Map(),loadWaiters=[];let activeLoads=0,generation=0,lastValidDate=state.date;
- async function draw(){
-  pickingRange=false;rangeStart=null;rangeButton.textContent='Select date range';rangeButton.setAttribute('aria-pressed','false');lastValidDate=state.date;const current=++generation,[start,end]=range(),visible=people.filter(t=>state.technician==='all'||t.id===state.technician);
-  board.replaceChildren(notice('Loading availability…'));board.setAttribute('aria-busy','true');view.insertBefore(statusArea,forms);forms.replaceChildren();rangeHint.hidden=true;disableStatusButtons();all.hidden=state.technician==='all';
-  let cursor=0;const failures=new Set();
-  await Promise.all(Array.from({length:Math.min(4,visible.length)},async()=>{while(cursor<visible.length){if(current!==generation||!isCurrent())return;const t=visible[cursor++];if(calendars.has(t.id))continue;while(activeLoads>=4)await new Promise(resolve=>loadWaiters.push(resolve));if(current!==generation||!isCurrent()){loadWaiters.shift()?.();return;}if(calendars.has(t.id)){loadWaiters.shift()?.();continue;}activeLoads++;try{calendars.set(t.id,await request('availability/'+t.id));}catch{failures.add(t.id);}finally{activeLoads--;loadWaiters.shift()?.();}}}));
-  if(current!==generation||!isCurrent())return;
-  board.replaceChildren();board.removeAttribute('aria-busy');
-  const formattedDays=new Map(),dateFormatter=new Intl.DateTimeFormat('en-AU',{day:'numeric',month:'short',year:'numeric'});const format=day=>{if(!formattedDays.has(day))formattedDays.set(day,dateFormatter.format(dateOf(day)));return formattedDays.get(day);};
-  board.append(node('h2',`${format(start)} – ${format(end)}`));
-  if(!visible.length){board.append(notice('No current technicians are listed. Choose an existing person and add the Technician role to their profile, or add a person if they are not in the directory.'),link('Choose an existing person','people'),link('Add a new person','new-person'));return;}
-  if(failures.size){board.append(notice('Some calendars could not load. Their availability is not shown.',true),action('Retry calendars',draw));}
-  if(state.scale==='year')board.append(node('p','Year view shows the selected date to 31 December. Scroll across to later dates.','field-help'));
-  const days=[];for(let day=start;day<=end;day=move(day,1))days.push(day);
-  const scroll=node('div',null,'availability-scroll');scroll.tabIndex=0;scroll.setAttribute('role','region');scroll.setAttribute('aria-label','Technician availability calendar, scroll horizontally for more dates');
-  const table=node('table',null,'availability-table '+state.scale);table.setAttribute('aria-label',`${state.scale} availability, ${format(start)} to ${format(end)}`);
-  const head=node('thead'),hr=node('tr'),corner=node('th','Technician');corner.scope='col';hr.append(corner);
-  for(const day of days){const th=node('th');th.scope='col';th.append(node('span',dateOf(day).toLocaleDateString('en-AU',{month:'short'})),node('strong',dateOf(day).toLocaleDateString('en-AU',{day:'numeric'})),node('small',dateOf(day).toLocaleDateString('en-AU',{weekday:'short'})));if(day===localDay(new Date()))th.className='today';hr.append(th);}head.append(hr);table.append(head);
-  const body=node('tbody');let first=true;
-  for(const t of visible){const row=node('tr'),name=node('th');name.scope='row';name.append(link(t.name,'person/'+t.id),node('small','General allocation: '+(t.availability==='unknown'?'Not recorded':t.availability)));row.append(name);const calendar=calendars.get(t.id);
-   if(!calendar){const cell=node('td','Calendar unavailable');cell.colSpan=days.length;row.append(cell);body.append(row);continue;}
-   let entryIndex=0;const entries=[...calendar.entries].sort((a,b)=>a.startDate.localeCompare(b.startDate));
-   for(const day of days){while(entryIndex<entries.length&&entries[entryIndex].endDate<day)entryIndex++;const candidate=entries[entryIndex],entry=candidate&&candidate.startDate<=day&&candidate.endDate>=day?candidate:null,key=entry?.status||'unknown',[symbol,label]=statuses[key]||statuses.unknown;
-    const cell=node('td'),b=node('button',symbol,'availability-cell '+key);b.type='button';b.dataset.person=t.id;b.dataset.day=day;b.tabIndex=first?0:-1;first=false;b.title=`${t.name} · ${format(day)} · ${label}${entry?.note?' · '+entry.note:''}`;b.setAttribute('aria-label',`${t.name}, ${format(day)}: ${label}. Edit availability`);b.dataset.savedStatus=key;b.dataset.savedTitle=b.title;b.dataset.savedLabel=b.getAttribute('aria-label');if(selectedCalendar?.personId===t.id&&selectedCalendar.day===day)b.setAttribute('aria-pressed','true');cell.append(b);row.append(cell);
-   }body.append(row);
-  }table.append(body);scroll.append(table);board.append(scroll);
-  const selectedCell=table.querySelector('button[aria-pressed="true"]');if(selectedCell){table.querySelector('button[tabindex="0"]')?.setAttribute('tabindex','-1');selectedCell.tabIndex=0;requestAnimationFrame(()=>{if(isCurrent())scroll.scrollLeft=Math.max(0,selectedCell.closest('td').offsetLeft-210);});}
-  let drag=null,suppressClick=false;
-  const markRange=(personId,a,b)=>{const lo=a<b?a:b,hi=a<b?b:a;table.querySelectorAll('button[data-day]').forEach(x=>{const selected=x.dataset.person===personId&&x.dataset.day>=lo&&x.dataset.day<=hi;x.classList.toggle('range-selected',selected);x.setAttribute('aria-pressed',String(selected));});};
-  const chooseRange=(a,b)=>{if(a.personId!==b.personId){rangeHint.hidden=false;rangeHint.textContent='Select the last day in the same technician’s row.';return;}const lo=a.day<b.day?a.day:b.day,hi=a.day<b.day?b.day:a.day;pickingRange=false;rangeStart=null;rangeButton.textContent='Select date range';rangeButton.setAttribute('aria-pressed','false');rangeHint.hidden=true;rangeHint.textContent='';markRange(a.personId,lo,hi);table.querySelectorAll('button[data-day]').forEach(x=>{x.removeAttribute('aria-pressed');if(x.dataset.person===a.personId&&x.dataset.day===lo)x.setAttribute('aria-pressed','true');});edit(people.find(t=>t.id===a.personId),calendars.get(a.personId),lo,true,hi);};
-  table.onpointerdown=e=>{const b=e.target.closest('button[data-day]');if(e.pointerType!=='mouse'||e.button!==0||!b||pickingRange)return;drag={personId:b.dataset.person,day:b.dataset.day,last:b.dataset.day,moved:false};b.setPointerCapture(e.pointerId);};
-  table.onpointermove=e=>{if(!drag||!(e.buttons&1))return;const b=document.elementFromPoint(e.clientX,e.clientY)?.closest('button[data-day]');if(!b||b.dataset.person!==drag.personId)return;if(b.dataset.day!==drag.last){drag.moved=true;drag.last=b.dataset.day;e.preventDefault();markRange(drag.personId,drag.day,drag.last);}};
-  table.onpointerup=()=>{if(drag?.moved){suppressClick=true;setTimeout(()=>{suppressClick=false;},0);chooseRange(drag,{personId:drag.personId,day:drag.last});}drag=null;};table.onpointerleave=e=>{if(!e.buttons)drag=null;};table.onpointercancel=()=>{drag=null;};
-  table.onclick=e=>{if(suppressClick){suppressClick=false;return;}const b=e.target.closest('button[data-day]');if(!b)return;const point={personId:b.dataset.person,day:b.dataset.day};if(pickingRange){if(!rangeStart){rangeStart=point;markRange(point.personId,point.day,point.day);rangeHint.textContent='Now select the last day in the same technician’s row.';}else chooseRange(rangeStart,point);return;}if(e.shiftKey&&selectedCalendar){chooseRange(selectedCalendar,point);return;}table.querySelectorAll('button[data-day]').forEach(x=>{x.tabIndex=-1;x.removeAttribute('aria-pressed');x.classList.remove('range-selected');});b.tabIndex=0;b.setAttribute('aria-pressed','true');const t=people.find(p=>p.id===b.dataset.person);edit(t,calendars.get(t.id),b.dataset.day,true);};
-  table.onkeydown=e=>{const b=e.target.closest('button[data-day]');if(!b)return;const row=b.closest('tr'),cells=[...row.querySelectorAll('button[data-day]')],index=cells.indexOf(b);let target;
-   if(e.key==='ArrowLeft')target=cells[Math.max(0,index-1)];if(e.key==='ArrowRight')target=cells[Math.min(cells.length-1,index+1)];if(e.key==='Home')target=cells[0];if(e.key==='End')target=cells.at(-1);if(e.key==='ArrowUp')target=row.previousElementSibling?.querySelectorAll('button[data-day]')[index];if(e.key==='ArrowDown')target=row.nextElementSibling?.querySelectorAll('button[data-day]')[index];if(target){e.preventDefault();b.tabIndex=-1;target.tabIndex=0;target.focus();}
-  };
-  if(selectedCalendar?.endDay&&selectedCalendar.endDay!==selectedCalendar.day)markRange(selectedCalendar.personId,selectedCalendar.day,selectedCalendar.endDay);
-  if(selectedCalendar&&visible.some(t=>t.id===selectedCalendar.personId)&&selectedCalendar.day>=start&&selectedCalendar.day<=end&&calendars.has(selectedCalendar.personId))edit(people.find(t=>t.id===selectedCalendar.personId),calendars.get(selectedCalendar.personId),selectedCalendar.day,false,selectedCalendar.endDay);
- }
- function edit(t,calendar,day,focus,endDay=day){
-  selectedCalendar={personId:t.id,day,endDay};rangeHint.hidden=true;forms.replaceChildren();const heading=node('h2',`${t.name} · ${dateOf(day).toLocaleDateString('en-AU',{day:'numeric',month:'long',year:'numeric'})}`);heading.tabIndex=-1;forms.append(heading,action('Close date editor',()=>{view.insertBefore(statusArea,forms);forms.replaceChildren();selectedCalendar=null;disableStatusButtons();resetCells();const b=board.querySelector('button[aria-pressed="true"]');board.querySelectorAll('button[data-day]').forEach(x=>{x.classList.remove('range-selected');x.removeAttribute('aria-pressed');});b?.focus({preventScroll:true});}));forms.append(statusArea);
-  const selectedEntries=calendar.entries.filter(e=>e.startDate<=endDay&&e.endDate>=day);
-  const selectedStatuses=new Set(selectedEntries.map(e=>e.status));let covered=day;for(const e of [...selectedEntries].sort((a,b)=>a.startDate.localeCompare(b.startDate))){if(e.startDate>covered)selectedStatuses.add('unknown');if(e.endDate>=endDay){covered=null;break;}if(e.endDate>=covered)covered=move(e.endDate,1);}if(covered!==null&&covered<=endDay)selectedStatuses.add('unknown');
-  const sameNote=!selectedStatuses.has('unknown')&&selectedEntries.every(e=>e.note===selectedEntries[0]?.note);
-  const initial={id:null,version:0,calendarVersion:calendar.version,startDate:day,endDate:endDay,status:selectedStatuses.size===1?[...selectedStatuses][0]:'',note:sameNote?(selectedEntries[0]?.note||''):''};
+const state = {technician:'all', scale:'week', date:localDay(new Date())};
+const batch = {changes:[], pending:null, conflict:false};
+let selection = null, section = 'calendar', resetOnEntry = false;
+export const availabilityHasDrafts = () => batch.changes.length > 0;
+registerDraftSource('availability', () => availabilityHasDrafts() ? [{key:'calendar', pending:Boolean(batch.pending)}] : []);
+window.addEventListener('hashchange', event => {
+  if (new URL(event.oldURL).hash.startsWith('#availability') && !location.hash.startsWith('#availability')) resetOnEntry = true;
+});
+function period() {
+  const d = dateOf(state.date), year = d.getFullYear();
+  if (state.scale === 'week') {
+    const first = move(state.date, -((d.getDay()+6)%7));
+    return [first, move(first,6)];
+  }
+  if (state.scale === 'month') return [localDay(new Date(year,d.getMonth(),1)),localDay(new Date(year,d.getMonth()+1,0))];
+  return [state.date, year+'-12-31'];
+}
+const covers = (entry, day) => entry.startDate <= day && entry.endDate >= day;
+const dateLabel = entry => entry.startDate === entry.endDate ? format(entry.startDate) : format(entry.startDate)+' – '+format(entry.endDate);
 
-  let statusControl;
-  const dateEditor=editor(forms,'calendar/'+t.id+'/range/'+day+'/'+endDay,initial,null,(form,d)=>{
-   const details=node('details',null,'availability-date-details');details.append(node('summary','Dates and optional note'));const fields=node('div',null,'availability-detail-fields');details.append(fields);form.append(details);
-   field(fields,'Start date',d,'startDate','date').required=true;field(fields,'End date',d,'endDate','date').required=true;
-   statusControl=field(fields,'Availability',d,'status','text',[['','Choose availability'],['available','Available'],['limited','Limited availability'],['unavailable','Unavailable'],['unknown','Not recorded']]);
-   const note=field(fields,'Availability note',d,'note','textarea');const showNote=()=>{note.closest('label').hidden=d.status==='unknown';};statusControl.addEventListener('change',showNote);showNote();
-   fields.append(node('p','Saving replaces availability only for these dates. Other dates are kept. Not recorded clears availability and notes for the selected dates.','field-help'));
-  },`availability/${t.id}/entries`,'POST',d=>{if(!statuses[d.status])throw Error('Choose an availability status using the buttons above the calendar.');return Object.fromEntries(['requestId','id','version','calendarVersion','startDate','endDate','status','note'].map(k=>[k,k==='note'&&d.status==='unknown'?'':d[k]]));},{
-   saveLabel:'Save availability',
-   draftReview:{showState:false,route:'availability/'+t.id,label:'Availability — '+t.name+' · '+day+' to '+endDay,restore:()=>{state.technician=t.id;state.date=day;selectedCalendar={personId:t.id,day,endDay};resetOnEntry=false;}},
-   onSaved:()=>{const savedStart=dateEditor.d.startDate,savedEnd=dateEditor.d.endDate;selectedCalendar={personId:t.id,day:savedStart,endDay:savedEnd};const [start,end]=range();if(savedStart<start||savedStart>end)state.date=savedStart;},
-   reviewLabel:'Apply my dates to the latest calendar',
-   reviewConflict:async d=>{const latest=await request('availability/'+t.id);const affected=latest.entries.filter(e=>e.startDate<=d.endDate&&e.endDate>=d.startDate);return {version:0,calendarVersion:latest.version,message:'Latest saved availability in your selection: '+(affected.map(e=>`${e.startDate} to ${e.endDate}: ${statuses[e.status][1]}${e.note?' — '+e.note:''}`).join('; ')||'Not recorded')+'. Review these values before applying your draft.'};},
-   onAcceptReview:(d,review)=>{d.calendarVersion=review.calendarVersion;}
+// Read the selection as it will look after the ordered batch, including gaps and mixed notes.
+function rangeValue(calendar, changes, start, end) {
+  const entries = [...calendar.entries, ...changes.filter(change => change.personId === calendar.personId)];
+  const boundaries = new Set([start]);
+  for (const entry of entries) {
+    if (entry.startDate > start && entry.startDate <= end) boundaries.add(entry.startDate);
+    if (entry.endDate >= start && entry.endDate < end) boundaries.add(move(entry.endDate,1));
+  }
+  const types = new Set(), notes = new Set();
+  for (const day of boundaries) {
+    const entry = entries.findLast(candidate => covers(candidate,day));
+    types.add(entry?.status || 'unknown');
+    notes.add(entry?.note || '');
+  }
+  return {status:types.size === 1 ? [...types][0] : '', note:notes.size === 1 ? [...notes][0] : '', mixedNotes:notes.size > 1};
+}
+
+export async function renderAvailability(view, personId, isCurrent=()=>true, setSaving=()=>{}) {
+  if (personId) state.technician = personId;
+  else if (resetOnEntry) state.technician = 'all';
+  if (resetOnEntry && section !== 'review') selection = null;
+  resetOnEntry = false;
+  const technicians = await request('technicians');
+  if (!isCurrent()) return;
+  const people = [...technicians.items].sort((a,b)=>a.name.localeCompare(b.name,'en-AU'));
+  const names = new Map(people.map(person => [person.id,person.name]));
+  if (state.technician !== 'all' && !names.has(state.technician)) state.technician = 'all';
+  const calendars = new Map(), loading = new Map(), rows = new Map();
+  let generation = 0, busy = false, latest = null, pickingRange = false, rangeStart = null, anchor = null;
+  const locked = () => busy || Boolean(batch.pending);
+  view.classList.add('availability-workspace');
+  view.append(node('h1','Calendar availability'));
+
+  const controls = node('div',null,'availability-controls');
+  view.append(controls);
+  const person = field(controls,'Technician',state,'technician','text',[['all','All technicians'],...people.map(t=>[t.id,t.name])]);
+  const all = action('Show all technicians',()=>{ person.value='all'; person.dispatchEvent(new Event('change')); });
+  controls.append(all);
+  const scale = field(controls,'View',state,'scale','text',[['week','Week'],['month','Month'],['year','Year']]);
+  const date = field(controls,'Date',state,'date','date');
+  date.min='1900-01-01'; date.max='9998-12-31';
+  let lastValidDate=state.date, shownTechnician=state.technician, shownScale=state.scale;
+  const periodControls = node('div',null,'actions availability-period-controls');
+  function changePeriod(offset) {
+    const current = dateOf(lastValidDate);
+    let day = localDay(new Date());
+    if (offset && state.scale === 'week') day = move(lastValidDate,offset*7);
+    if (offset && state.scale === 'month') day = localDay(new Date(current.getFullYear(),current.getMonth()+offset,1));
+    if (offset && state.scale === 'year') day = localDay(new Date(current.getFullYear()+offset,0,1));
+    if (day < date.min || day > date.max) return;
+    date.value = state.date = day;
+    navigateCalendar();
+  }
+  periodControls.append(action('← Previous',()=>changePeriod(-1)), action('Today',()=>changePeriod(0)), action('Next →',()=>changePeriod(1)));
+  controls.append(periodControls);
+  const rangeButton = action('Select date range',()=>{
+    if (locked()) return;
+    pickingRange=!pickingRange;
+    rangeStart=null;
+    syncEditor();
+    paintSelection();
   });
-  activeEditor={...dateEditor,statusControl};for(const b of statusButtons.values())b.disabled=Boolean(dateEditor.d.pending);
-  const showSelection=()=>{const {startDate,endDate,status}=dateEditor.d;if(!/^\d{4}-\d{2}-\d{2}$/.test(startDate)||!/^\d{4}-\d{2}-\d{2}$/.test(endDate)||endDate<startDate)return;
-   selectedCalendar={personId:t.id,day:startDate,endDay:endDate};const dates=startDate===endDate?dateOf(startDate).toLocaleDateString('en-AU',{day:'numeric',month:'long',year:'numeric'}):startDate+' to '+endDate;
-   heading.textContent=t.name+' · '+dates;const dirty=['startDate','endDate','status','note'].some(key=>dateEditor.d[key]!==initial[key]);
-   selectionHelp.textContent=dirty?`${t.name}: unsaved preview — ${statuses[status]?.[1]||'choose a status'}. Select Save availability to keep this change.`:`${t.name}: ${statuses[status]?.[1]||'Mixed availability'} for selected dates. Choose a status to make a change.`;
-   for(const [key,b]of statusButtons){b.setAttribute('aria-pressed',String(key===status));b.disabled=Boolean(dateEditor.d.pending);}
-   resetCells();board.querySelectorAll('button[data-day]').forEach(x=>{const selected=x.dataset.person===t.id&&x.dataset.day>=startDate&&x.dataset.day<=endDate;x.classList.toggle('range-selected',selected);x.setAttribute('aria-pressed',String(selected));if(selected&&statuses[status]){for(const key of Object.keys(statuses))x.classList.toggle(key,key===status);x.textContent=statuses[status][0];x.classList.toggle('availability-draft',dirty);x.title=x.dataset.savedTitle+(dirty?' · Unsaved preview: '+statuses[status][1]:'');x.setAttribute('aria-label',x.dataset.savedLabel+(dirty?' Unsaved preview: '+statuses[status][1]+'.':''));}});
-  };
-  dateEditor.form.addEventListener('input',showSelection);dateEditor.form.addEventListener('change',showSelection);showSelection();
-  // Keep focus and the selected cells in place so the top status buttons are
-  // reachable without jumping down to a second editing area.
-  if(focus)heading.scrollIntoView({behavior:'smooth',block:'nearest'});
+  controls.append(rangeButton);
 
- }
- person.addEventListener('change',()=>{if(location.hash.startsWith('#availability/'))history.replaceState(null,'','#availability');draw();});scale.addEventListener('change',draw);date.addEventListener('change',()=>{if(date.validity.valid&&/^\d{4}-\d{2}-\d{2}$/.test(date.value)){state.date=date.value;draw();}else{state.date=lastValidDate;date.value=lastValidDate;}});
- await draw();
+  const edit = node('form',null,'availability-editor');
+  edit.onsubmit = e => e.preventDefault();
+  const selectionHelp = node('p',null,'availability-selection-help');
+  selectionHelp.setAttribute('role','status');
+  const statusBar = node('div',null,'availability-status-controls');
+  statusBar.setAttribute('role','group'); statusBar.setAttribute('aria-label','Set availability for selected dates');
+  const statusButtons = new Map();
+  for (const [key,[symbol,label]] of Object.entries(statuses)) {
+    const button = action(symbol+' '+label,()=>{
+      if (!selection || locked()) return;
+      stage(key,key==='unknown' ? '' : note.value);
+    });
+    button.className='availability-status '+key;
+    button.dataset.actionStyle='navigation';
+    button.setAttribute('aria-label','Set '+label.toLowerCase());
+    statusButtons.set(key,button);
+    statusBar.append(button);
+  }
+  const fields = node('div',null,'availability-detail-fields'), values={};
+  const start = field(fields,'Start date',values,'startDate','date');
+  const end = field(fields,'End date',values,'endDate','date');
+  const note = field(fields,'Availability note',values,'note');
+  note.maxLength=500;
+  note.placeholder='Optional';
+  start.min=end.min=date.min; start.max=end.max=date.max;
+  start.required=end.required=true;
+  edit.append(selectionHelp,statusBar,fields);
+  view.append(edit);
+  trackDraftForm(edit,'availability','calendar',{route:'availability',label:'Availability changes',showState:false,restore:()=>{ section='review'; }});
+
+  const toolbar=node('div',null,'availability-batch-bar'), tabs=node('div',null,'availability-sections');
+  tabs.setAttribute('role','tablist'); tabs.setAttribute('aria-label','Availability sections');
+  const calendarTab = action('Calendar',()=>switchSection('calendar'));
+  const datesTab = action('Dates & note',()=>switchSection('dates'));
+  const reviewTab = action('Review changes',()=>switchSection('review'));
+  const board = node('section',null,'availability-timeline');
+  const datesPanel = node('section',null,'availability-dates-panel');
+  const review = node('section',null,'availability-review');
+  const narrowScreen=matchMedia('(max-width:700px)');
+  const sections=[['calendar',calendarTab,board],['dates',datesTab,datesPanel],['review',reviewTab,review]];
+  for (const [key,tab,panel] of sections) {
+    tab.id='availability-tab-'+key; panel.id='availability-'+key;
+    tab.setAttribute('role','tab'); tab.setAttribute('aria-controls',panel.id); tab.dataset.actionStyle='navigation';
+    panel.setAttribute('role','tabpanel'); panel.setAttribute('aria-labelledby',tab.id);
+    tab.onkeydown=e=>{
+      if (!['ArrowLeft','ArrowRight','Home','End'].includes(e.key)) return;
+      e.preventDefault();
+      const choices=sections.map(([,button])=>button).filter(button=>!button.hidden);
+      const next=e.key==='Home'?choices[0]:e.key==='End'?choices.at(-1):choices[(choices.indexOf(tab)+(e.key==='ArrowLeft'?-1:1)+choices.length)%choices.length];
+      next.click(); next.focus({preventScroll:true});
+    };
+    tabs.append(tab);
+  }
+  const commit = action('Save changes',saveChanges);
+  commit.className='primary'; commit.dataset.actionStyle='primary';
+  const feedback=node('p',null,'availability-batch-status');
+  feedback.setAttribute('role','status'); feedback.setAttribute('aria-live','polite');
+  toolbar.append(tabs,feedback,commit);
+  view.append(toolbar,board,datesPanel,review);
+  const guide = node('p','Use a day, drag across dates, or use Select date range for two endpoints. Check general allocation before assigning work.','field-help availability-guide');
+  view.append(guide);
+
+  function paintRow(personId, updateSaved=false) {
+    const cells=rows.get(personId);
+    if (!cells) return;
+    const calendar=calendars.get(personId), changes=batch.changes.filter(c=>c.personId===personId), personName=names.get(personId);
+    let savedIndex=0;
+    for (const cell of cells) {
+      const day=cell.dataset.day;
+      if (updateSaved) {
+        while (savedIndex<calendar.entries.length && calendar.entries[savedIndex].endDate<day) savedIndex++;
+        const candidate=calendar.entries[savedIndex], saved=candidate && covers(candidate,day) ? candidate : null;
+        cell.dataset.savedStatus=saved?.status||'unknown';
+        cell.dataset.savedNote=saved?.note||'';
+      }
+      const staged=changes.findLast(c=>covers(c,day));
+      const status=staged?.status||cell.dataset.savedStatus, text=staged?.note??cell.dataset.savedNote;
+      const selected=pickingRange && rangeStart ? (personId===rangeStart.personId && day===rangeStart.day) :
+        selection && personId===selection.personId && day>=selection.startDate && day<=selection.endDate;
+      const cls='availability-cell '+status+(staged?' availability-draft':'')+(selected?' range-selected':'');
+      if (cell.className!==cls) cell.className=cls;
+      const [symbol,label]=statuses[status];
+      if (cell.textContent!==symbol) cell.textContent=symbol;
+      const descriptor=personName+', '+cell.dataset.dateLabel+': '+label+(staged?' (unsaved)':'')+(text?' · '+text:'');
+      if (cell.title!==descriptor) {cell.title=descriptor;cell.setAttribute('aria-label',descriptor+'. Edit availability');}
+      cell.setAttribute('aria-pressed',String(Boolean(selected)));
+    }
+  }
+  function paintSelection() { for(const id of rows.keys()) paintRow(id); }
+
+  function selectDates(personId,startDate,endDate,existing=null) {
+    const old=selection?.personId, calendar=calendars.get(personId);
+    if (!calendar || locked()) return;
+    const exact=batch.changes.findLastIndex(c=>c.personId===personId && c.startDate===startDate && c.endDate===endDate);
+    const laterOverlap=exact>=0 && batch.changes.slice(exact+1).some(c=>c.personId===personId && c.startDate<=endDate && c.endDate>=startDate);
+    const change=existing || (exact>=0 && !laterOverlap ? batch.changes[exact] : null);
+    selection={personId,startDate,endDate,change, ...rangeValue(calendar,batch.changes,startDate,endDate)};
+    if (existing) Object.assign(selection,{status:existing.status,note:existing.note,mixedNotes:false});
+    start.value=startDate;end.value=endDate;note.value=selection.note;
+    end.setCustomValidity('');
+    if (old && old!==personId) paintRow(old);
+    paintRow(personId);
+    syncEditor();
+  }
+  function switchSection(next) {
+    section=next==='dates' && !narrowScreen.matches?'calendar':next;
+    guide.hidden=section!=='calendar';
+    for(const [key,tab,panel] of sections){
+      const selected=section===key;
+      panel.hidden=!selected;tab.setAttribute('aria-selected',String(selected));tab.tabIndex=selected?0:-1;
+    }
+    if (section==='review') showReview();
+  }
+  function responsiveEditor() {
+    datesTab.hidden=!narrowScreen.matches;
+    (narrowScreen.matches?datesPanel:edit).append(fields);
+    switchSection(section);
+  }
+  function syncEditor() {
+    const current=Boolean(selection), readonly=locked();
+    rangeButton.textContent=pickingRange?'Cancel range selection':'Select date range';
+    rangeButton.setAttribute('aria-pressed',String(pickingRange));rangeButton.disabled=readonly;
+    start.disabled=end.disabled=!current||readonly;
+    note.disabled=!current||readonly||!selection.status||selection.status==='unknown';
+    note.placeholder=selection?.mixedNotes?'Different notes in this range':'Optional';
+    if (!current) start.value=end.value=note.value='';
+    for (const [key,button] of statusButtons) {
+      button.disabled=!current||readonly;
+      button.setAttribute('aria-pressed',String(current && selection.status===key));
+    }
+    if (pickingRange) selectionHelp.textContent=rangeStart?'Select the last day in the same technician’s row.':'Select the first day of the range.';
+    else selectionHelp.textContent=current ? names.get(selection.personId)+' · '+dateLabel(selection) : 'Select a technician’s day or date range.';
+  }
+  let message='';
+  function summary(value='') {
+    message=value;
+    const n=batch.changes.length;
+    const count=n+' unsaved '+(n===1?'change':'changes');
+    feedback.textContent=message ? (n ? count+' · ' : '')+message : n ? count : 'No unsaved changes';
+    commit.textContent=busy?'Saving…':batch.pending?'Retry save':'Save changes';
+    commit.setAttribute('aria-disabled',String(busy||!n||batch.conflict));
+    edit.setAttribute('aria-busy',String(busy));
+    refreshDraftReview();
+    if(section==='review') showReview();
+  }
+  function stage(status,text) {
+    if (!selection || locked() || !validDates()) return;
+    const {personId}=selection, startDate=start.value, endDate=end.value, calendar=calendars.get(personId);
+    const data={personId,calendarVersion:batch.changes.find(c=>c.personId===personId)?.calendarVersion??calendar.version,startDate,endDate,status,note:text.trim()};
+    const problem=availabilityRangeError(data);
+    if (problem) {summary(problem);return;}
+    const index=batch.changes.indexOf(selection.change);
+    // A correction keeps its place so a later single-day exception still applies.
+    const preceding=index<0?batch.changes:batch.changes.slice(0,index);
+    const before=rangeValue(calendar,preceding,startDate,endDate);
+    const unchanged=before.status===status && !before.mixedNotes && before.note===data.note;
+    if (!unchanged && index<0 && batch.changes.length>=maxAvailabilityChanges) {summary('Save these changes before adding another range.');return;}
+    if(index<0) {if(!unchanged)batch.changes.push(data);}
+    else batch.changes.splice(index,1,...(unchanged?[]:[data]));
+    Object.assign(selection,{startDate,endDate,status,note:data.note,mixedNotes:false,change:unchanged?null:data});
+    if (status==='unknown') note.value='';
+    syncEditor();paintRow(personId);summary();
+  }
+  function validDates(report=true) {
+    end.setCustomValidity(start.value && end.value && end.value<start.value?'The end date must be on or after the start date.':'');
+    const valid=start.validity.valid&&end.validity.valid;
+    if (!valid && report) {
+      if(narrowScreen.matches && datesPanel.hidden)switchSection('dates');
+      (!start.validity.valid?start:end).reportValidity();
+    }
+    return valid;
+  }
+  function changeDates() {
+    if (!selection || locked()) return;
+    if (!validDates(false)) {summary('Check the selected start and end dates.');return;}
+    if (selection.change) stage(selection.status,note.value);
+    else {selectDates(selection.personId,start.value,end.value);summary();}
+  }
+  start.addEventListener('input',()=>{
+    if (selection && start.value && selection.startDate===selection.endDate && end.value===selection.endDate) end.value=start.value;
+    validDates(false);
+  });
+  end.addEventListener('input',()=>validDates(false));
+  for(const input of [start,end]) input.addEventListener('change',changeDates);
+  note.addEventListener('input',()=>{ if (selection?.status) stage(selection.status,note.value); });
+
+  function showReview() {
+    const list=node('ul',null,'availability-change-list');
+    const content=[node('h2','Review changes')];
+    if(!batch.changes.length) content.push(node('p','No unsaved availability changes.'));
+    for(const change of batch.changes) {
+      const li=node('li'), details=node('div');
+      details.append(node('strong',names.get(change.personId)||change.personId),node('span',dateLabel(change)+' · '+statuses[change.status][1]));
+      if(change.note) details.append(node('span',change.note));
+      const editChange=action('Edit',async()=>{
+        if(locked() || (selection && !validDates()))return;
+        if (state.technician!=='all' && state.technician!==change.personId) person.value=state.technician='all';
+        const [lo,hi]=period();
+        if(change.startDate<lo||change.startDate>hi) date.value=state.date=change.startDate;
+        lastValidDate=state.date;shownTechnician=state.technician;
+        switchSection(narrowScreen.matches?'dates':'calendar'); await draw();
+        if(!isCurrent())return;
+        selectDates(change.personId,change.startDate,change.endDate,change);
+        start.focus({preventScroll:true});
+      });
+      const remove=action('Remove',()=>{
+        if(locked())return;
+        batch.changes=batch.changes.filter(c=>c!==change);
+        if(selection?.change===change) selectDates(change.personId,change.startDate,change.endDate);
+        if(!batch.changes.length) { batch.conflict=false; latest=null; }
+        paintRow(change.personId);summary(); reviewTab.focus({preventScroll:true});
+      });
+      editChange.disabled=remove.disabled=locked();
+      details.className='availability-change-description';li.append(details,editChange,remove);list.append(li);
+      if(batch.conflict && latest?.has(change.personId)){
+        const entries=latest.get(change.personId).entries.filter(e=>e.startDate<=change.endDate && e.endDate>=change.startDate);
+        const saved=node('p','Latest saved: '+(entries.map(e=>dateLabel(e)+' · '+statuses[e.status][1]+(e.note?' · '+e.note:'')).join('; ')||'Not recorded'),'field-help');
+        details.append(saved);
+      }
+    }
+    if(batch.changes.length) {
+      content.push(list);
+      if(batch.conflict){
+        const resolve=action(latest?'Keep my changes against these calendars':'Load latest calendars',async()=>{
+          if(!latest){await loadLatest();return;}
+          for(const change of batch.changes) if(latest.has(change.personId)) change.calendarVersion=latest.get(change.personId).version;
+          batch.conflict=false;latest=null;summary('Reviewed. Save changes when ready.');commit.focus({preventScroll:true});
+        });
+        resolve.disabled=busy;content.push(resolve);
+      }
+      const discard=action('Discard all changes',()=>{
+        if(locked())return;
+        batch.changes=[];batch.conflict=false;latest=null;
+        if(selection)selectDates(selection.personId,selection.startDate,selection.endDate);
+        paintSelection();summary('Changes discarded.');reviewTab.focus({preventScroll:true});
+      });
+      discard.disabled=locked();content.push(discard);
+    }
+    review.replaceChildren(...content);
+  }
+  async function loadLatest() {
+    latest=null;
+    try {
+      const ids=[...new Set(batch.changes.map(c=>c.personId))];
+      const results=await Promise.all(ids.map(id=>request('availability/'+id)));
+      latest=new Map(results.map(calendar=>[calendar.personId,calendar]));
+      for(const [id,calendar] of latest){calendars.set(id,calendar);paintRow(id,true);}
+      summary('Review the latest calendars before saving.');
+    } catch {summary('The latest calendars could not load. Retry from Review changes.');}
+  }
+  async function saveChanges() {
+    if(busy || batch.conflict || !batch.changes.length || (selection && !batch.pending && !validDates())) return;
+    busy=true;setSaving(true);
+    batch.pending??={requestId:crypto.randomUUID(),changes:batch.changes.map(change=>({...change}))};
+    syncEditor();summary('Saving…');
+    try {
+      const result=await request('availability/batch','POST',batch.pending);
+      const updated=result.calendars;
+      for(const calendar of updated) calendars.set(calendar.personId,calendar);
+      const count=batch.changes.length;
+      batch.changes=[];batch.pending=null;batch.conflict=false;
+      for(const calendar of updated)paintRow(calendar.personId,true);
+      if(selection) {selection.change=null;Object.assign(selection,rangeValue(calendars.get(selection.personId),[],selection.startDate,selection.endDate));note.value=selection.note;}
+      summary(count===1?'1 change saved.':count+' changes saved.');
+    } catch(error) {
+      if(error.status && error.status<500) batch.pending=null;
+      if(error.status===409){
+        batch.conflict=true;switchSection('review'); await loadLatest();
+      } else summary(batch.pending?'Save not confirmed. Retry save to check the same changes.':error.message||'The changes could not be saved.');
+    } finally {
+      busy=false;setSaving(false);syncEditor();summary(message);
+    }
+  }
+  function finishRange() {
+    pickingRange=false;rangeStart=null;
+  }
+  function chooseRange(first,last) {
+    if(selection && !validDates())return;
+    if(first.personId!==last.personId) {
+      selectionHelp.textContent='Select the last day in the same technician’s row.';
+      return;
+    }
+    const [from,to]=[first.day,last.day].sort();
+    finishRange();anchor=first;
+    selectDates(first.personId,from,to);
+  }
+  function handleTable(table) {
+    let drag=null, suppressClick=false;
+    const point=cell=>({personId:cell.dataset.person,day:cell.dataset.day});
+    function focusable(cell) {
+      const previous=table.querySelector('button[tabindex="0"]');
+      if(previous!==cell) { if(previous)previous.tabIndex=-1;cell.tabIndex=0; }
+    }
+    table.onpointerdown=e=>{
+      const cell=e.target.closest('button[data-day]');
+      if (!locked() && cell && e.pointerType==='mouse' && e.button===0 && !pickingRange) {
+        drag={first:point(cell),last:cell.dataset.day,moved:false};
+        cell.setPointerCapture(e.pointerId);
+      }
+    };
+    table.onpointermove=e=>{
+      if(!drag || !(e.buttons&1))return;
+      const cell=document.elementFromPoint(e.clientX,e.clientY)?.closest('button[data-day]');
+      if(!cell || cell.dataset.person!==drag.first.personId || cell.dataset.day===drag.last)return;
+      drag.moved=true;drag.last=cell.dataset.day;e.preventDefault();
+      const [lo,hi]=[drag.first.day,drag.last].sort();
+      for(const button of rows.get(drag.first.personId)) button.classList.toggle('range-selected',button.dataset.day>=lo && button.dataset.day<=hi);
+    };
+    table.onpointerup=()=>{
+      if(drag?.moved){
+        suppressClick=true;setTimeout(()=>{suppressClick=false;},0);
+        chooseRange(drag.first,{personId:drag.first.personId,day:drag.last});
+      }
+      drag=null;
+    };
+    table.onpointercancel=()=>{drag=null;paintSelection();};
+    table.onclick=e=>{
+      const cell=e.target.closest('button[data-day]');
+      if(!cell || locked() || suppressClick)return;
+      if(selection && !validDates())return;
+      focusable(cell);
+      const target=point(cell);
+      if(pickingRange){
+        if(rangeStart)chooseRange(rangeStart,target);
+        else{rangeStart=target;syncEditor();paintSelection();}
+      } else if(e.shiftKey && anchor) chooseRange(anchor,target);
+      else{
+        anchor=target;
+        selectDates(target.personId,target.day,target.day);
+      }
+    };
+    table.onkeydown=e=>{
+      const cell=e.target.closest('button[data-day]');
+      if(!cell)return;
+      const row=cell.closest('tr'), cells=rows.get(cell.dataset.person), i=cells.indexOf(cell);
+      let target;
+      switch(e.key){
+        case 'ArrowLeft':target=cells[Math.max(0,i-1)];break;
+        case 'ArrowRight':target=cells[Math.min(cells.length-1,i+1)];break;
+        case 'Home':target=cells[0];break;
+        case 'End':target=cells.at(-1);break;
+        case 'ArrowUp':target=row.previousElementSibling?.querySelectorAll('button[data-day]')[i];break;
+        case 'ArrowDown':target=row.nextElementSibling?.querySelectorAll('button[data-day]')[i];break;
+      }
+      if(target){e.preventDefault();focusable(target);target.focus();}
+    };
+  }
+  async function loadCalendar(id) {
+    if(calendars.has(id))return;
+    if(!loading.has(id)) {
+      loading.set(id,request('availability/'+id).then(calendar=>calendars.set(id,calendar)).finally(()=>loading.delete(id)));
+    }
+    await loading.get(id);
+  }
+  async function draw() {
+    const ticket=++generation, [from,to]=period(), visible=people.filter(p=>state.technician==='all'||state.technician===p.id);
+    const failures=new Set();
+    let next=0;
+    all.hidden=state.technician==='all';
+    board.setAttribute('aria-busy','true');
+    const missing=visible.filter(person=>!calendars.has(person.id));
+    if(missing.length)await Promise.all(Array.from({length:Math.min(4,missing.length)},async()=>{
+      while(next<missing.length && ticket===generation && isCurrent()){
+        const id=missing[next++].id;
+        try{await loadCalendar(id);}catch{failures.add(id);}
+      }
+    }));
+    if(ticket!==generation || !isCurrent())return;
+    const heading=node('h2',format(from)+' – '+format(to));
+    const content=[heading];
+    rows.clear();
+    if(failures.size)content.push(notice('Some calendars could not load. Their availability is not shown.',true),action('Retry calendars',draw));
+    if(!visible.length)content.push(notice('No current technicians are listed.'),link('Choose an existing person','people'),link('Add a new person','new-person'));
+    if(state.scale==='year')content.push(node('p','Year view shows the selected date to 31 December. Scroll across to later dates.','field-help'));
+    const oldScroll=board.querySelector('.availability-scroll');
+    const scroll=node('div',null,'availability-scroll');
+    scroll.tabIndex=0;scroll.setAttribute('role','region');scroll.setAttribute('aria-label','Technician availability calendar, scroll horizontally for more dates');
+    const table=node('table',null,'availability-table '+state.scale);
+    table.setAttribute('aria-label',state.scale+' availability, '+format(from)+' to '+format(to));
+    const head=node('thead'), header=node('tr'), corner=node('th','Technician');
+    corner.scope='col'; header.append(corner); head.append(header); table.append(head);
+    const days=[], today=localDay(new Date());
+    for(let day=from;day<=to;day=move(day,1)){
+      const d=dateOf(day), th=node('th');
+      th.scope='col';if(day===today)th.className='today';
+      th.append(node('span',d.toLocaleDateString('en-AU',{month:'short'})),node('strong',String(d.getDate())),node('small',d.toLocaleDateString('en-AU',{weekday:'short'})));
+      header.append(th);days.push([day,format(day)]);
+    }
+    const body=node('tbody');
+    let first=null, selectedCell=null;
+    for(const t of visible){
+      const row=node('tr'), name=node('th');name.scope='row';
+      name.append(link(t.name,'person/'+t.id),node('small','General allocation: '+(t.availability==='unknown'?'Not recorded':t.availability)));
+      row.append(name);body.append(row);
+      if(!calendars.has(t.id)){
+        const unavailable=node('td','Calendar unavailable');unavailable.colSpan=days.length;row.append(unavailable);continue;
+      }
+      const cells=[];
+      for(const [day,label] of days){
+        const td=node('td'), b=node('button');
+        b.type='button';b.dataset.day=day;b.dataset.person=t.id;b.dataset.dateLabel=label;b.tabIndex=-1;
+        if(!first)first=b;
+        if(selection?.personId===t.id && selection.startDate===day)selectedCell=b;
+        td.append(b);row.append(td);cells.push(b);
+      }
+      rows.set(t.id,cells);paintRow(t.id,true);
+    }
+    table.append(body);scroll.append(table);handleTable(table);
+    if(visible.length)content.push(scroll);
+    const y=oldScroll?.scrollTop||0, x=oldScroll?.scrollLeft||0;
+    board.replaceChildren(...content);board.removeAttribute('aria-busy');
+    scroll.scrollTop=y;scroll.scrollLeft=x;
+    if(selectedCell||first)(selectedCell||first).tabIndex=0;
+    syncEditor();
+  }
+  function navigateCalendar(){
+    if(selection && (!validDates() || locked())){
+      date.value=state.date=lastValidDate;
+      person.value=state.technician=shownTechnician;
+      scale.value=state.scale=shownScale;
+      return;
+    }
+    if(!date.value || !date.validity.valid){date.value=state.date=lastValidDate;return;}
+    lastValidDate=state.date=date.value;
+    shownTechnician=state.technician;shownScale=state.scale;
+    finishRange();selection=null;anchor=null;end.setCustomValidity('');
+    switchSection('calendar');
+    syncEditor();draw();
+  }
+  person.addEventListener('change',()=>{
+    if(location.hash.startsWith('#availability/'))history.replaceState(null,'','#availability');
+    navigateCalendar();
+  });
+  scale.addEventListener('change',navigateCalendar);
+  date.addEventListener('change',navigateCalendar);
+  if(selection && state.technician!=='all' && selection.personId!==state.technician)selection=null;
+  if(selection){start.value=selection.startDate;end.value=selection.endDate;note.value=selection.note;}
+  responsiveEditor();syncEditor();summary(batch.pending?'Save not confirmed. Retry save to check the same changes.':batch.conflict?'Review the latest calendars before saving.':'');
+  const resize=new ResizeObserver(()=>{
+    if(!view.isConnected){resize.disconnect();return;}
+    if(datesTab.hidden===narrowScreen.matches) responsiveEditor();
+  });
+  resize.observe(view);
+  await draw();
 }

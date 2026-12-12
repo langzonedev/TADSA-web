@@ -195,14 +195,42 @@ export function attachAddressLookup(input,{draft,fields,geoField}={}){
 }
 export function renderLookupSettings(parent){
  if(offline())return;
- const box=node('details');box.className='care-details workflow-panel address-lookup-settings';box.append(node('summary','Address suggestions (optional)'),node('p','You can enter every address manually without setting anything up. These optional settings apply only to this browser. Suggestions send typed street and locality to the selected online service.'));
- const form=node('div');form.className='form-grid';box.append(form);
- const config=lookupSettings(),label=node('label'),select=node('select');label.className='workflow-field';const providerLabel=node('span','Address lookup provider');providerLabel.className='field-label';label.append(providerLabel);select.setAttribute('aria-label','Address lookup provider');for(const [value,text]of [['auto','Australian addresses — Location SA and Photon'],['locationsa','Location SA — free South Australian addresses'],['geoapify','Geoapify — free account'],['photon','Photon — public community service'],['manual','Manual entry only']].filter(([id])=>providers().includes(id))){const o=node('option',text);o.value=value;select.append(o);}select.value=config.provider;label.append(select);
- const keyLabel=node('label'),key=node('input');keyLabel.className='workflow-field';const keyTitle=node('span','Geoapify API key');keyTitle.className='field-label';keyLabel.append(keyTitle);key.type='password';key.autocomplete='off';key.maxLength=256;key.value=config.key;key.setAttribute('aria-label','Geoapify API key');keyLabel.append(key);
- const help=node('p','An application programming interface (API) key connects this browser to your free account. Keep that account on its Free plan and restrict the key to your app’s website origins. The app caps requests at 250 per browser per UTC day; your provider account allowance is shared across browsers. No paid fallback is used.');help.className='field-help';
- const setup=node('a','Create a free Geoapify key');setup.href='https://myprojects.geoapify.com/';setup.target='_blank';setup.rel='noopener noreferrer';const feedback=node('p');feedback.className='field-help';feedback.setAttribute('role','status');const actions=node('div');actions.className='actions';const save=node('button','Save address lookup settings');save.className='primary';save.type='button';save.onclick=()=>{try{saveLookupSettings({provider:select.value,key:key.value,region:region.value});feedback.textContent='Address lookup settings saved for this browser.';}catch{feedback.textContent='Settings could not be saved. Check that browser storage is available.';}};
- const regionLabel=node('label','Preferred address search area'),region=node('select');region.setAttribute('aria-label','Preferred address search area');for(const [value,label]of [['SA','South Australia first'],['au','All Australia']]){const option=node('option',label);option.value=value;region.append(option);}region.value=config.region;regionLabel.append(region);if(!hosted())form.append(regionLabel);
- const toggle=()=>{keyLabel.hidden=help.hidden=setup.hidden=select.value!=='geoapify';};select.onchange=toggle;toggle();actions.append(save);form.append(label,keyLabel,help,setup,actions,feedback);parent.append(box);
+ const section=node('section');section.className='panel admin-card address-lookup-settings';
+ const description=node('p','Choose how this browser suggests addresses as you type. An online provider receives the street and locality you enter.');
+ description.className='field-help';
+ const fields=node('div');fields.className='admin-fields';
+ const config=lookupSettings();
+ function labelledInput(title,input){
+  const label=node('label'),caption=node('span',title);
+  label.className='workflow-field';caption.className='field-label';
+  input.setAttribute('aria-label',title);label.append(caption,input);fields.append(label);
+  return label;
+ }
+ const provider=node('select');
+ labelledInput('Address lookup provider',provider);
+ for(const [value,text]of [['auto','Australian addresses — Location SA and Photon'],['locationsa','Location SA — free South Australian addresses'],['geoapify','Geoapify — free account'],['photon','Photon — public community service'],['manual','Manual entry only']]){
+  if(providers().includes(value))provider.append(new Option(text,value));
+ }
+ provider.value=config.provider;
+ const region=node('select');
+ region.append(new Option('South Australia first','SA'),new Option('All Australia','au'));
+ region.value=config.region;
+ if(!hosted())labelledInput('Preferred address search area',region);
+ const key=node('input');key.type='password';key.autocomplete='off';key.maxLength=256;key.value=config.key;
+ const keyLabel=labelledInput('Geoapify API key',key);
+ const help=node('p','Use a free Geoapify account and restrict its key to this website. This browser limits requests to 250 per UTC day. Your provider account allowance is shared across browsers.');
+ help.className='field-help';
+ const setup=node('a','Create a free Geoapify key');setup.href='https://myprojects.geoapify.com/';setup.target='_blank';setup.rel='noopener noreferrer';
+ const toggle=()=>{keyLabel.hidden=help.hidden=setup.hidden=provider.value!=='geoapify';};
+ provider.addEventListener('change',toggle);toggle();
+ const actions=node('div'),save=node('button','Save address lookup settings'),feedback=node('p');
+ actions.className='actions';save.type='button';save.className='primary';actions.append(save);
+ feedback.className='field-help';feedback.setAttribute('role','status');
+ save.onclick=()=>{
+  try{saveLookupSettings({provider:provider.value,key:key.value,region:region.value});feedback.textContent='Address lookup settings saved for this browser.';}
+  catch{feedback.textContent='Settings could not be saved. Check that browser storage is available.';}
+ };
+ section.append(node('h2','Address suggestions'),fields,description,help,setup,actions,feedback);parent.append(section);
 }
 export async function drivingEstimate(from,to){
  const config=lookupSettings();if(config.provider!=='geoapify'||!config.key)throw Error('Driving estimates need a free Geoapify key in Settings. You can also open directions in maps.');

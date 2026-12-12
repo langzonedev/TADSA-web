@@ -34,9 +34,10 @@ html body main#content summary.app-action::-webkit-details-marker{display:none}
 html body main#content .project-overview-links{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
 html body main#content .project-overview-links .app-action{margin:0}
 
-/* Grid-based editors use the same compact actions as the main record forms. */
+/* Keep a desktop action and its neighbouring choices on the same baseline. */
 @media (min-width: 801px) and (pointer: fine) {
- html body main#content :is(button,a,summary).app-action:is(.app-action-edit,.app-action-primary) {
+ html body main#content :is(button,a,summary).app-action:is(.app-action-edit,.app-action-primary),
+ html body main#content :is(.actions,.page-heading,.record-header) > :is(button,a).app-action {
   min-height:36px;padding-block:6px;
  }
 }

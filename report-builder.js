@@ -20,41 +20,57 @@ function emailCoverage(missing,duplicates){
 export function renderReportBuilder(view){
  let query={dataset:'organisations',columns:[],filters:[],limit:50,offset:0},result=null,requestController,sequence=0,disposed=false;
  const lifetime=new AbortController();const dispose=()=>{disposed=true;sequence++;requestController?.abort();lifetime.abort();};window.addEventListener('hashchange',dispose,{once:true,signal:lifetime.signal});
- const heading=node('p','Choose what you need, add conditions, then run your report. Changes here never alter the records.','subtitle');
- const builder=node('form',null,'panel report-builder');const fields=node('div',null,'report-controls'),filterBox=node('div'),columnBox=node('div',null,'report-columns'),output=node('section',null,'report-output');output.setAttribute('aria-live','polite');
+ const builder=node('form',null,'report-builder');
+ const criteria=node('section',null,'panel admin-card report-criteria');
+ const fields=node('div',null,'report-source'),filterBox=node('div',null,'report-conditions');
+ const columnBox=node('div',null,'report-columns'),output=node('section',null,'report-output');
+ output.setAttribute('aria-live','polite');
  columnBox.setAttribute('role','group');columnBox.setAttribute('aria-labelledby','report-column-heading');
- const feedback=node('div'),run=node('button','Run report','primary');run.type='submit';const cancel=action('Cancel report',()=>{sequence++;requestController?.abort();run.disabled=false;cancel.hidden=true;output.removeAttribute('aria-busy');output.replaceChildren(notice('Report cancelled. Adjust the filters or run it again.'));});cancel.hidden=true;
+ const feedback=node('div'),run=node('button','Run report','primary');run.type='submit';
+ const cancel=action('Cancel report',cancelPending);cancel.hidden=true;
+ function cancelPending(){
+  if(!run.disabled)return;
+  sequence++;requestController?.abort();run.disabled=false;cancel.hidden=true;output.removeAttribute('aria-busy');
+  if(result)feedback.replaceChildren(notice('Export cancelled.'));
+  else output.replaceChildren(notice('Report cancelled. Adjust the filters or run it again.'));
+ }
  const savedBox=node('div',null,'report-saved'),savedState=node('p',null,'field-help');let selectedName='',modified=false;
- const layout=node('details',null,'care-details report-layout'),layoutSummary=node('summary');
+ const layout=node('section',null,'panel admin-card report-layout');
  const layoutFields=node('div',null,'report-controls');
- layout.append(layoutSummary,layoutFields,columnBox);
- const saveOptions=node('details',null,'care-details report-save-options'),saveFields=node('div',null,'report-saved');
- saveOptions.append(node('summary','Save report choices'),saveFields);
+ const columnError=node('div');
+ layout.append(node('h2','Report layout'),layoutFields,columnBox,columnError);
+ const saveOptions=node('section',null,'panel admin-card report-save-options'),saveFields=node('div',null,'report-saved');
+ const savedFeedback=node('div');
+ saveOptions.append(node('h2','Saved report choices'),savedBox,saveFields,savedFeedback);
  const enquiries=action('Cancelled enquiries',()=>{
    query=cancelledEnquiriesQuery();selectedName='';modified=false;
    invalidate(false);drawSaved();draw();
    filterBox.querySelector('input[type=date]')?.focus();
  });
- view.append(heading,builder,output);const controls=node('div',null,'actions');controls.append(run,cancel);
- builder.append(fields,savedBox,enquiries,filterBox,layout,controls,feedback,saveOptions);
+ const controls=node('div',null,'actions');controls.append(run,cancel);
+ const sourceRow=node('div',null,'report-source-row');sourceRow.append(fields,enquiries);
+ criteria.append(node('h2','Report criteria'),sourceRow,filterBox,controls);
+ builder.append(criteria,layout,saveOptions);
+ view.append(builder,feedback,output);
  function datasets(){return Object.entries(REPORT_DATASETS);}
  function config(){return REPORT_DATASETS[query.dataset];}
  function fieldList(){return config().fields;}
  function labelControl(parent,label,input){const box=node('label',null,'workflow-field');box.append(node('span',label,'field-label'),input);input.setAttribute('aria-label',label);parent.append(box);return input;}
  function select(parent,label,items,value,onChange){const input=node('select');for(const [value,label] of items){const option=node('option',label);option.value=value;input.append(option);}input.value=value;input.onchange=()=>onChange(input.value);return labelControl(parent,label,input);}
- function invalidate(markModified=true){if(markModified&&selectedName)modified=true;savedState.textContent=selectedName?(modified?'Unsaved changes to “'+selectedName+'”. Save these choices to update it.':'Selected report: '+selectedName):'';sequence++;requestController?.abort();run.disabled=false;cancel.hidden=true;result=null;query.offset=0;output.removeAttribute('aria-busy');output.replaceChildren(node('p','Run the report to see results for these choices.','field-help'));}
+ function invalidate(markModified=true){savedFeedback.replaceChildren();feedback.replaceChildren();if(markModified&&selectedName)modified=true;savedState.textContent=selectedName?(modified?'Unsaved changes to “'+selectedName+'”. Save these choices to update it.':'Selected report: '+selectedName):'';sequence++;requestController?.abort();run.disabled=false;cancel.hidden=true;result=null;query.offset=0;output.removeAttribute('aria-busy');output.replaceChildren(node('p','Run the report to see results for these choices.','field-help'));}
 
  function operators(field){return REPORT_OPERATORS[field.type]??REPORT_OPERATORS.text;}
  function draw(){
+  columnError.replaceChildren();
   const focused=document.activeElement;
   const fieldName=builder.contains(focused)?focused.getAttribute('aria-label'):null;
   fields.replaceChildren();select(fields,'Report on',datasets().map(([key,c])=>[key,c.label]),query.dataset,value=>{query={dataset:value,columns:[...REPORT_DATASETS[value].defaultColumns],filters:clone(REPORT_DATASETS[value].defaultFilters??[]),limit:50,offset:0};invalidate();draw();});
   if(query.dataset==='mailing')fields.append(node('p','Choose a mailing cohort under Add condition. For letters, review the contact address before mail merge.','field-help'));
   layoutFields.replaceChildren();
   select(layoutFields,'Sort by',fieldList().map(f=>[f.key,f.label]),query.sort?.field??fieldList()[0].key,value=>{query.sort={field:value,direction:query.sort?.direction??'asc'};invalidate();});
-  select(layoutFields,'Order',[['asc','A to Z / lowest first'],['desc','Z to A / highest first']],query.sort?.direction??'asc',value=>{query.sort={field:query.sort?.field??fieldList()[0].key,direction:value};invalidate();});
+  select(layoutFields,'Order',[['asc','Ascending'],['desc','Descending']],query.sort?.direction??'asc',value=>{query.sort={field:query.sort?.field??fieldList()[0].key,direction:value};invalidate();});
   select(layoutFields,'Rows per page',[['25','25'],['50','50'],['100','100']],String(query.limit),value=>{query.limit=Number(value);invalidate();});
-  filterBox.replaceChildren(node('h2','Only include records where…'),node('p','All conditions must match. Leave conditions empty to include every record. Missing numbers do not count as zero.','field-help'));
+  filterBox.replaceChildren(node('h3','Conditions'),node('p','All conditions must match. Leave conditions empty to include every record. Missing numbers do not count as zero.','field-help'));
   if(query.filters.some(f=>f.field==='cancelledOn'))filterBox.append(node('p','Use the cancellation date recorded in Adelaide. The start and end dates are included.','field-help'));
   query.filters.forEach((filter,index)=>{
    const row=node('div',null,'report-filter');const f=fieldList().find(f=>f.key===filter.field)??fieldList()[0];
@@ -72,13 +88,13 @@ export function renderReportBuilder(view){
    }));filterBox.append(row);
   });
   const add=action('Add condition',()=>{const f=fieldList()[0];query.filters.push({field:f.key,operator:operators(f)[0].value,value:''});invalidate();draw();filterBox.querySelector('[aria-label="Field '+query.filters.length+'"]')?.focus();});add.disabled=query.filters.length>=8;filterBox.append(add);
-  function showColumnCount(){layoutSummary.textContent='Report layout · '+query.columns.length+(query.columns.length===1?' column':' columns');}
-  showColumnCount();
   const options=node('div',null,'report-column-options'),columnHeading=node('h3','Columns to show');
+  const showColumnCount=()=>{columnHeading.textContent='Columns to show ('+query.columns.length+' selected)';};
+  showColumnCount();
   columnHeading.id='report-column-heading';columnBox.replaceChildren(columnHeading,options);
   for(const f of fieldList()){
    const label=node('label',null,'checkbox'),input=node('input');input.type='checkbox';input.checked=query.columns.includes(f.key);
-   input.onchange=()=>{query.columns=input.checked?[...query.columns,f.key]:query.columns.filter(key=>key!==f.key);showColumnCount();invalidate();};
+   input.onchange=()=>{query.columns=input.checked?[...query.columns,f.key]:query.columns.filter(key=>key!==f.key);showColumnCount();columnError.replaceChildren();invalidate();};
    label.append(input,node('span',f.label));options.append(label);
   }
   if(fieldName&&!focused.isConnected)builder.querySelector('[aria-label="'+CSS.escape(fieldName)+'"]')?.focus({preventScroll:true});
@@ -91,8 +107,8 @@ export function renderReportBuilder(view){
   savedBox.replaceChildren();saveFields.replaceChildren();const name=node('input');name.maxLength=60;name.placeholder='e.g. Government contacts';name.value=selectedName;labelControl(saveFields,'Report name',name);
   saveFields.append(action('Save these choices',()=>{
    const reportName=name.value.trim();if(!reportName){name.focus();return;}
-   try{validateReportQuery(query);const saved=savedReports().filter(s=>s.name!==reportName);saved.unshift({name:reportName,query:clone(query)});localStorage.setItem(storageKey,JSON.stringify(saved.slice(0,20)));selectedName=reportName;modified=false;feedback.replaceChildren(notice('Report choices saved on this device.'));drawSaved();}
-   catch{feedback.replaceChildren(notice('Complete the conditions before saving. Device storage must also be available.',true));}
+   try{validateReportQuery(query);const saved=savedReports().filter(s=>s.name!==reportName);saved.unshift({name:reportName,query:clone(query)});localStorage.setItem(storageKey,JSON.stringify(saved.slice(0,20)));selectedName=reportName;modified=false;savedFeedback.replaceChildren(notice('Report choices saved on this device.'));drawSaved();}
+   catch{savedFeedback.replaceChildren(notice('Complete the conditions before saving. Device storage must also be available.',true));}
   }));
   const saved=savedReports();if(saved.length){
    const choices=select(savedBox,'Saved reports',[['','Choose a saved report'],...saved.map(s=>[s.name,s.name])],selectedName,value=>{
@@ -102,15 +118,15 @@ export function renderReportBuilder(view){
    });
    const remove=action('Delete selected saved report',()=>{
     if(!selectedName)return;const deletedName=selectedName;
-    try{localStorage.setItem(storageKey,JSON.stringify(savedReports().filter(s=>s.name!==deletedName)));selectedName='';modified=false;drawSaved();feedback.replaceChildren(notice('Saved report “'+deletedName+'” deleted. The current report choices remain available.'));}
-    catch{feedback.replaceChildren(notice('Could not delete these saved choices.',true));}
+    try{localStorage.setItem(storageKey,JSON.stringify(savedReports().filter(s=>s.name!==deletedName)));selectedName='';modified=false;drawSaved();savedFeedback.replaceChildren(notice('Saved report “'+deletedName+'” deleted. The current report choices remain available.'));}
+    catch{savedFeedback.replaceChildren(notice('Could not delete these saved choices.',true));}
    });remove.disabled=!choices.value;saveFields.append(remove);
   }
   savedState.textContent=selectedName?(modified?'Unsaved changes to “'+selectedName+'”. Save these choices to update it.':'Selected report: '+selectedName):'';savedBox.append(savedState);savedBox.hidden=!saved.length;
   if(activeLabel)builder.querySelector('[aria-label="'+CSS.escape(activeLabel)+'"]')?.focus({preventScroll:true});
   if(activeButton){
     const button=[...saveFields.querySelectorAll('button')].find(item=>item.textContent===activeButton&&!item.disabled);
-    (button??saveOptions.querySelector('summary')).focus({preventScroll:true});
+    (button??name).focus({preventScroll:true});
   }
  }
 
@@ -134,7 +150,9 @@ export function renderReportBuilder(view){
  }
  function show(){
   output.replaceChildren();const rows=result.rows;const meta=config();const columns=query.columns.map(key=>fieldList().find(f=>f.key===key));
-  output.append(node('h2',`${rows.length} ${meta.label.toLowerCase()} shown`),node('p',`Rows ${rows.length?query.offset+1:0}–${query.offset+rows.length}${result.hasMore?' · More results available':''}. Page actions use the displayed rows; matching exports include up to 1,000 records.`,'field-help'));
+  const heading=node('h2',`${rows.length} ${meta.label.toLowerCase()} shown`);
+  heading.tabIndex=-1;
+  output.append(heading,node('p',`Rows ${rows.length?query.offset+1:0}–${query.offset+rows.length}${result.hasMore?' · More results available':''}. Page actions use the displayed rows; matching exports include up to 1,000 records.`,'field-help'));
   const actions=node('div',null,'actions');const download=action('Download this page (CSV)',()=>{const lines=[columns.map(f=>csvCell(f.label)).join(','),...rows.map(row=>columns.map(f=>csvCell(Array.isArray(row[f.key])?row[f.key].join('; '):row[f.key])).join(','))];const url=URL.createObjectURL(new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'}));const a=node('a');a.href=url;a.download='tadsa-'+query.dataset+'-page-'+(Math.floor(query.offset/query.limit)+1)+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);});download.disabled=!rows.length;
   const noMatches=query.offset===0&&!rows.length;
   const matchingDownload=action('Download matching records (up to 1,000)',()=>exportMatching(false));
@@ -165,14 +183,21 @@ export function renderReportBuilder(view){
   }catch(error){if(current===sequence&&!disposed)feedback.replaceChildren(notice(error.name==='AbortError'?'Export timed out. Narrow the conditions and try again. No partial file was downloaded.':error.message,true));}
   finally{clearTimeout(timeout);if(current===sequence&&!disposed){run.disabled=false;cancel.hidden=true;}}
  }
- async function load(){
-  if(!builder.reportValidity())return;if(!query.columns.length||query.columns.length>12){layout.open=true;feedback.replaceChildren(notice('Choose between 1 and 12 columns.',true));columnBox.querySelector('input')?.focus();return;}
-  requestController?.abort();requestController=new AbortController();const controller=requestController,current=++sequence;const timeout=setTimeout(()=>controller.abort(),12000);run.disabled=true;cancel.hidden=false;feedback.replaceChildren();output.setAttribute('aria-busy','true');output.replaceChildren(node('p','Finding matching records…','loading'));
-  try{const response=await fetch('/api/reports/query',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(query),signal:controller.signal});const data=await response.json();if(!response.ok)throw Error(data.error||'Report unavailable.');if(current!==sequence||disposed)return;result=data;show();}
+ async function load(focusResult=false){
+  if(!builder.reportValidity())return;if(!query.columns.length||query.columns.length>12){columnError.replaceChildren(notice('Choose between 1 and 12 columns.',true));columnBox.querySelector('input')?.focus();return;}
+  requestController?.abort();requestController=new AbortController();const controller=requestController,current=++sequence;const timeout=setTimeout(()=>controller.abort(),12000);run.disabled=true;cancel.hidden=false;result=null;feedback.replaceChildren();output.setAttribute('aria-busy','true');output.replaceChildren(node('p','Finding matching records…','loading'));
+  try{
+   const response=await fetch('/api/reports/query',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(query),signal:controller.signal});
+   const data=await response.json();
+   if(!response.ok)throw Error(data.error||'Report unavailable.');
+   if(current!==sequence||disposed)return;
+   result=data;show();
+   if(focusResult&&!builder.closest('[hidden]')&&(document.activeElement===document.body||document.activeElement===run))output.querySelector('h2').focus();
+  }
   catch(error){if(current===sequence&&!disposed)output.replaceChildren(notice(error.name==='AbortError'?'The report took too long. Add a more specific condition and try again.':error.message,true));}
   finally{clearTimeout(timeout);if(current===sequence&&!disposed){run.disabled=false;cancel.hidden=true;output.removeAttribute('aria-busy');}}
  }
- builder.onsubmit=e=>{e.preventDefault();query.offset=0;load();};
+ builder.onsubmit=e=>{e.preventDefault();query.offset=0;load(document.activeElement===run);};
 
- query.columns=[...config().defaultColumns];drawSaved();draw();invalidate(false);return dispose;
+ query.columns=[...config().defaultColumns];drawSaved();draw();invalidate(false);return cancelPending;
 }

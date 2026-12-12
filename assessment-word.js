@@ -47,15 +47,18 @@ export async function assessmentWordFile(name,rows){
  return wordDocumentFile(name,rows.map(paragraph).join(''));
 }
 
-// Both built-in Word forms use the same editable A4 package.
 export async function wordDocumentFile(name,body){
  const ns='http://schemas.openxmlformats.org/';
  const doc='<w:document xmlns:w="'+ns+'wordprocessingml/2006/main"><w:body>'+body+'<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="850" w:bottom="850" w:left="1134" w:right="1134"/></w:sectPr></w:body></w:document>';
- const zip=storedZip([
+ return wordPackageFile(name,[
   {name:'[Content_Types].xml',data:'<Types xmlns="'+ns+'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'},
   {name:'_rels/.rels',data:'<Relationships xmlns="'+ns+'package/2006/relationships"><Relationship Id="rId1" Type="'+ns+'officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'},
   {name:'word/document.xml',data:doc}
  ]);
+}
+
+export async function wordPackageFile(name,parts){
+ const zip=storedZip(parts);
  const bytes=new Uint8Array(await zip.arrayBuffer());
  let binary='';for(const byte of bytes)binary+=String.fromCharCode(byte);
  return {name,mime:wordMime,dataBase64:btoa(binary)};

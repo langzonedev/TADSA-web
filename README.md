@@ -1,5 +1,7 @@
 # TADSA device demonstration
 
+The public demo uses a synthetic Excel assessment and Word clinic form. The export checks the sample files against `tools/demo-form-hashes.json` before packaging them. Staff can practise replacing either form in Settings using fictional material.
+
 **[Open the TADSA app →](https://langzonedev.github.io/TADSA-web/)**
 
 Works on phone, tablet and desktop. Open online once before using offline.

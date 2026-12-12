@@ -41,12 +41,12 @@ installModelExtensions(ctx=>{const {d,parts,method,find,version,bump,ops,actorCo
   validateAssessmentPack(input);
   if(!actorContext?.assessmentHashes)fail('Validate the assessment documents before saving.');
   version(p,input.version);
-  const latest=d.assessmentTemplates?.at(-1);
-  if(input.reportTemplateRevision>0&&latest?.revision!==input.reportTemplateRevision)fail('The office assessment template changed. Review the current form before saving the pack.',409);
+  const latest=(input.reportTemplateSlot==='clinic'?d.clinicAssessmentTemplates:d.assessmentTemplates)?.at(-1);
+  if((input.reportTemplateSlot!==undefined||input.reportTemplateRevision>0)&&(latest?.revision??0)!==(input.reportTemplateVersion??input.reportTemplateRevision))fail('The office assessment template changed. Review the current form before saving the pack.',409);
   const files=d.attachments?.[id]??[],report=input.reportTemplateRevision?latest:input.reportFile;
   const current=state?.assessmentPack,instructions=input.instructions.trim();
   let requestFileId,reportFileId;
-  alreadyPrepared=current?.instructions===instructions&&current.reportTemplateRevision===input.reportTemplateRevision&&
+  alreadyPrepared=current?.instructions===instructions&&current.reportTemplateRevision===input.reportTemplateRevision&&current.reportTemplateSlot===input.reportTemplateSlot&&
    files.some(f=>!f.removed&&f.id===current.requestFileId&&f.dataBase64===input.requestFile.dataBase64)&&
    files.some(f=>!f.removed&&f.id===current.reportFileId&&f.dataBase64===report.dataBase64);
   if(alreadyPrepared)({requestFileId,reportFileId}=current);
@@ -56,7 +56,7 @@ installModelExtensions(ctx=>{const {d,parts,method,find,version,bump,ops,actorCo
    packFiles=[projectFile(input.requestFile),projectFile(report)];
    [requestFileId,reportFileId]=packFiles.map(file=>file.id);
   }
-  const data={instructions,reportTemplateRevision:input.reportTemplateRevision,requestFileId,reportFileId};
+  const data={instructions,reportTemplateRevision:input.reportTemplateRevision,...(input.reportTemplateSlot?{reportTemplateSlot:input.reportTemplateSlot}:{}),requestFileId,reportFileId};
   input={action:'assessmentPackPrepared',data};
  }else{
   if(sub!=='lifecycle')return;if(method==='GET')return lifecycleProjection(d,p);if(method!=='PUT')fail('Lifecycle action unavailable.',404);

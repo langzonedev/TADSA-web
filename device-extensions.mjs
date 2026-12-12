@@ -1,3 +1,4 @@
+import {availabilityBatchError} from './availability-batch.js';
 import {validParticipantNumber} from './profile-details-model.js';
 import './device-project-contacts.mjs';
 import './device-assessment-templates.mjs';
@@ -16,6 +17,22 @@ export const serviceAreas=[{id:'western',label:'Western suburbs'},{id:'southern'
 const planDefaults={location:'',serviceArea:'',ndisApplicable:false,ndisApproved:false,ndisApprovedBy:'',ndisApprovedOn:''};
 const validDate=x=>{if(typeof x!=='string'||x.startsWith('0000-')||!/^\d{4}-\d{2}-\d{2}$/.test(x)||!Number.isFinite(Date.parse(x))||new Date(x).toISOString().slice(0,10)!==x)fail('Enter a valid date.');return x;};
 export function workPlan(d,p,ops){const clientId=p.clientId,n=d.clientNdis[clientId]??{version:0,number:''},stored=d.workPlans[p.id]??{},value={...planDefaults,...stored},payments=stored.payments??[],reasons=[];const o=ops(p.id);if(d.lifecycles?.[p.id])reasons.push(...lifecycleGate(d.lifecycles[p.id],{programme:d.projectAdminDetails?.[p.id]?.programme??''}).reasons);else if(p.kind!=='Assessment'){if(!o.invoices.length||o.invoices.some(i=>payments.filter(x=>x.invoiceId===i.id).reduce((s,x)=>s+x.amountCents,0)<i.snapshot.totalCents))reasons.push('Record payment for all invoices before technical work.');}if(o.onHold||o.clientStopped)reasons.push('Project is on hold.');return {projectId:p.id,version:p.version,clientNdisVersion:n.version,location:value.location||clientMatchLocation(d.clients.find(c=>c.id===clientId)?.details).address,serviceArea:value.serviceArea,ndisApplicable:value.ndisApplicable,ndisNumber:n.number,ndisApproved:value.ndisApproved&&value.approvedNumber===n.number,ndisApprovedBy:value.ndisApprovedBy,ndisApprovedByName:d.people.find(p=>p.id===value.ndisApprovedBy)?.name??value.ndisApprovedBy,ndisApprovalLegacy:!!value.ndisApprovedBy&&!d.people.some(p=>p.id===value.ndisApprovedBy),ndisApprovedOn:value.ndisApprovedOn,labourRateCents:p.labourRateCents??5000,actualLabourCents:!d.lifecycles?.[p.id]&&p.kind==='Assessment'?0:Math.round(o.actualMinutes*(p.labourRateCents??5000)/60),workEstimateRecorded:o.workEstimateRecorded,remainingLabourCents:!d.lifecycles?.[p.id]&&p.kind==='Assessment'?0:Math.round(o.remainingMinutes*(p.labourRateCents??5000)/60),estimatedTotalLabourCents:!d.lifecycles?.[p.id]&&p.kind==='Assessment'?0:Math.round((o.actualMinutes+o.remainingMinutes)*(p.labourRateCents??5000)/60),assessmentFree:!d.lifecycles?.[p.id]&&p.kind==='Assessment',lifecycleManaged:!!d.lifecycles?.[p.id],workGate:{allowed:!reasons.length,reasons},payments};}
+function replaceEntry(calendar,input,version,str){
+ const startDate=validDate(input.startDate),endDate=validDate(input.endDate);if(endDate<startDate)fail('End date must be on or after start date.');if(!['available','limited','unavailable','unknown'].includes(input.status))fail('Choose an availability status.');
+ const entry=input.id?calendar.entries.find(x=>x.id===input.id)??fail('Calendar entry not found.',404):null;if(entry)version(entry,input.version);else if(input.version!==0)fail('New entries use version zero.');
+ const value={id:entry?.id??crypto.randomUUID(),version:(entry?.version??0)+1,startDate,endDate,status:input.status,note:str(input.note,500)};
+ const shift=(date,n)=>{const d=new Date(date+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);};
+ calendar.entries=calendar.entries.flatMap(old=>{
+  if(old.id===entry?.id)return [];
+  if(old.startDate>endDate||old.endDate<startDate)return [old];
+  const fragments=[];
+  if(old.startDate<startDate)fragments.push({...old,version:old.version+1,endDate:shift(startDate,-1)});
+  if(old.endDate>endDate)fragments.push({...old,id:fragments.length?crypto.randomUUID():old.id,version:fragments.length?1:old.version+1,startDate:shift(endDate,1)});
+  return fragments;
+ });
+ if(input.status!=='unknown')calendar.entries.push(value);
+ calendar.entries.sort((a,b)=>a.startDate.localeCompare(b.startDate));
+}
 installModelExtensions(ctx=>{const {d,parts,method,input,find,version,bump,project,ops,event,str,integer}=ctx,[kind,id,sub,subid,action]=parts;
  if(ctx.phase==='guard'){
   if(kind==='projects'&&sub==='operations'&&method==='PUT'){
@@ -46,8 +63,38 @@ installModelExtensions(ctx=>{const {d,parts,method,input,find,version,bump,proje
  }
  if(kind==='availability-options')return {serviceAreas};
  if(kind==='availability'){
-  const person=find('people',id);if(!person.roles.includes('Technician'))fail('Select a technician.');const calendar={baseAddress:'',suburb:'',postcode:'',geocode:null,...(d.calendars[id]??{personId:id,version:0,serviceAreas:[],entries:[]})};
-  calendar.geocode=preserveGeocode(undefined,calendar.geocode,[calendar.baseAddress,calendar.suburb,calendar.postcode]);
+  const getCalendar=personId=>{
+   const person=find('people',personId);
+   if(!person.roles.includes('Technician'))fail('Select a technician.');
+   const value={baseAddress:'',suburb:'',postcode:'',geocode:null,...(d.calendars[personId]??{personId,version:0,serviceAreas:[],entries:[]})};
+   value.geocode=preserveGeocode(undefined,value.geocode,[value.baseAddress,value.suburb,value.postcode]);
+   return value;
+  };
+  if(id==='batch'){
+   if(method!=='POST'||parts.length!==2)fail('Availability action not found.',404);
+   const error=availabilityBatchError(input);
+   if(error)fail(error);
+   const calendars=new Map();
+   for(const change of input.changes){
+    if(!calendars.has(change.personId)){
+     const calendar=getCalendar(change.personId);
+     if(calendar.version!==change.calendarVersion)fail('This calendar changed. Compare the latest availability before saving.',409,{code:'VERSION_CONFLICT'});
+     calendars.set(change.personId,calendar);
+    }
+    replaceEntry(calendars.get(change.personId),{...change,id:null,version:0},version,str);
+   }
+   const result=[];
+   for(const [personId,calendar] of calendars){
+    calendar.version++;
+    d.calendars[personId]=calendar;
+    result.push({...calendar,...deviceTechnicianLocation(d,personId,calendar)});
+   }
+   for(const {personId,startDate,endDate,status,note} of input.changes){
+    event('people',personId,'Availability dates updated',{startDate,endDate,status,note:note.trim()});
+   }
+   return {calendars:result};
+  }
+  const calendar=getCalendar(id);
   if(method==='GET')return {...calendar,...deviceTechnicianLocation(d,id,calendar)};
   if(sub==='areas'&&method==='PUT'){
    if(!Number.isSafeInteger(input.version)||input.version<0)fail('Supply the current version.');
@@ -61,20 +108,7 @@ installModelExtensions(ctx=>{const {d,parts,method,input,find,version,bump,proje
    if('calendarVersion' in input){if(!Number.isSafeInteger(input.calendarVersion)||input.calendarVersion<0)fail('Supply the current calendar version.');if(input.calendarVersion!==calendar.version)fail('This calendar changed. Reload and compare before saving.',409,{code:'VERSION_CONFLICT'});}
    if(action==='remove'){const entry=calendar.entries.find(x=>x.id===subid)??fail('Calendar entry not found.',404);version(entry,input.version);calendar.entries=calendar.entries.filter(x=>x.id!==subid);}
    else{
-    const startDate=validDate(input.startDate),endDate=validDate(input.endDate);if(endDate<startDate)fail('End date must be on or after start date.');if(!['available','limited','unavailable','unknown'].includes(input.status))fail('Choose an availability status.');
-    const entry=input.id?calendar.entries.find(x=>x.id===input.id)??fail('Calendar entry not found.',404):null;if(entry)version(entry,input.version);else if(input.version!==0)fail('New entries use version zero.');
-    const value={id:entry?.id??crypto.randomUUID(),version:(entry?.version??0)+1,startDate,endDate,status:input.status,note:str(input.note,500)};
-    const shift=(date,n)=>{const d=new Date(date+'T00:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10);};
-    calendar.entries=calendar.entries.flatMap(old=>{
-     if(old.id===entry?.id)return [];
-     if(old.startDate>endDate||old.endDate<startDate)return [old];
-     const fragments=[];
-     if(old.startDate<startDate)fragments.push({...old,version:old.version+1,endDate:shift(startDate,-1)});
-     if(old.endDate>endDate)fragments.push({...old,id:fragments.length?crypto.randomUUID():old.id,version:fragments.length?1:old.version+1,startDate:shift(endDate,1)});
-     return fragments;
-    });
-    if(input.status!=='unknown')calendar.entries.push(value);
-    calendar.entries.sort((a,b)=>a.startDate.localeCompare(b.startDate));
+    replaceEntry(calendar,input,version,str);
    }
    calendar.version++;
 

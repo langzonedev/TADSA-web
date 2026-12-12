@@ -1,10 +1,12 @@
 import {node,action,link,request,field,editor} from './project-care.js';
 import {attachAddressLookup} from './address-lookup.js';
 import {createRecordPicker} from './record-picker.js';
+import {adminSections} from './admin-sections.js';
 import {AUSTRALIAN_STATES,RESIDENTIAL_FIELDS,residentialAddressText} from './client-address.js';
-import {clientNdisControl,clientNdisIsEditing,clientHistory,savedContactAddressOption} from './client-details.js';
+import {clientNdisControl,savedContactAddressOption} from './client-details.js';
 import {EQUIPMENT_OPTIONS,ALLIED_HEALTH_PROFESSIONS,DIRECTORY_STATUSES,normaliseProfileDetails,profileContactPhone} from './profile-details-model.js';
 const editing=new Set();
+const contactGroups=new Map();
 const yesNo=[['unknown','Not recorded'],['yes','Yes'],['no','No']];
 function summary(parent,entries){const filled=entries.filter(([,value])=>value&&value!=='Not recorded');if(!filled.length){parent.append(node('p','No additional details recorded.','field-help'));return;}const dl=node('dl',null,'detail-list');for(const [label,value]of filled){dl.append(node('dt',label),node('dd',value));}parent.append(dl);}
 function input(form,label,d,key,max,type='text'){const control=field(form,label,d,key,type);control.maxLength=max;return control;}
@@ -36,7 +38,7 @@ function contactRecordEditor(forms,person,profile,client,draw,onSaved){
   const details={...Object.fromEntries(Object.keys(contact).map(k=>[k,d[k]])),geocode:d.geocode??null};
   const address=client?{...Object.fromEntries(clientFields.map(k=>[k,d[k]])),representativePersonId:d.preferredContact==='client'?null:d.representativePersonId,residentialGeocode:d.residentialGeocode??null,...(!d.sameAsResidential?{workGeocode:d.workGeocode??null}:{})}:null;
   return {requestId:d.requestId,version:d.version,section:'contact',details,identity,client:address};
- },{saveLabel:'Save contact details',onSaved,onDuplicate:(draft)=>{draft.allowDuplicate=true;},
+ },{saveLabel:'Save contact details',draftReview:{label:'contact details'},onSaved,onDuplicate:(draft)=>{draft.allowDuplicate=true;},
   reviewLabel:'Keep my reviewed contact changes',
   async reviewConflict(d){
    const latestPerson=await request('people/'+person.id);
@@ -80,8 +82,8 @@ function phoneFields(form,d){
   });
  }
 }
-function clientContactFields(form,d,client){
- const group=node('fieldset',null,'contact-address-fields');group.append(node('legend','Addresses and contact preferences'));form.append(group);
+function clientAddressFields(parent,d){
+ const group=node('fieldset',null,'contact-address-fields');group.append(node('legend','Residential and work addresses'));parent.append(group);
  const elements={};elements.residentialAddress=input(group,'Residential street address',d,'residentialAddress',500);
  elements.residentialAddressLine2=input(group,'Residential address line 2',d,'residentialAddressLine2',250);
  const locality=node('div',null,'contact-locality-row');group.append(locality);
@@ -95,10 +97,27 @@ function clientContactFields(form,d,client){
  const work=input(workGroup,'TADSA work address',d,'workAddress',500);workGroup.append(node('p','Where TADSA will carry out the work.','field-help'));
  attachAddressLookup(work,{draft:d,geoField:'workGeocode',fields:{street:'workAddress',keys:['workAddress'],elements:{workAddress:work}}});
  const toggle=()=>{workGroup.hidden=d.sameAsResidential;work.required=!d.sameAsResidential;};same.addEventListener('change',toggle);toggle();
+}
+function contactPreferences(parent,d,client){
+ const group=node('fieldset');group.append(node('legend','Contact preferences'));parent.append(group);
  const preferred=field(group,'Preferred contact',d,'preferredContact','text',[['client','Client'],['representative','Linked representative']]);
  const rep=field(group,'Representative',d,'representativePersonId','text',[['','Choose linked contact'],...client.contacts.map(c=>[c.personId,c.name+' · '+(c.relationshipLabel||c.role)])]);
  const show=()=>{rep.closest('label').hidden=d.preferredContact!=='representative';rep.required=d.preferredContact==='representative';};
  preferred.addEventListener('change',show);show();input(group,'Contact needs or preferences',d,'contactNeeds',1000,'textarea');
+}
+function correspondenceFields(parent,d,client){
+ const group=node('fieldset');
+ group.append(node('legend',client?'Separate contact address (optional)':'Contact address'));
+ if(client)group.append(node('p','Use this address for correspondence sent somewhere other than the residence.','field-help'));
+ parent.append(group);
+ const elements={};
+ elements.addressLine1=input(group,'Contact address line 1',d,'addressLine1',250);
+ elements.addressLine2=input(group,'Contact address line 2',d,'addressLine2',250);
+ const locality=node('div',null,'contact-locality-row');group.append(locality);
+ elements.suburb=input(locality,'Contact suburb or town',d,'suburb',120);
+ elements.state=input(locality,'Contact state or region',d,'state',80);
+ elements.postcode=input(locality,'Contact postcode',d,'postcode',20);
+ attachAddressLookup(elements.addressLine1,{draft:d,geoField:'geocode',fields:{street:'addressLine1',suburb:'suburb',state:'state',postcode:'postcode',keys:['addressLine1','addressLine2','suburb','state','postcode'],elements}});
 }
 export function contactOverviewValues(person,profile,client=null){
  const d=profile.contact,phones=new Map(),addresses=new Map();
@@ -123,16 +142,16 @@ export function bindAffiliationSave(entry,picker){
  const submit=entry.form.onsubmit;let submitting=false;picker.setDisabled(Boolean(entry.d.pending));
  entry.form.onsubmit=async event=>{if(submitting)return;submitting=true;picker.setDisabled(true);try{return await submit(event);}finally{picker.setDisabled(Boolean(entry.d.pending));submitting=false;}};
 }
-export async function renderProfileDetails(parent,person,{client=null}={}){
+export async function renderProfileDetails(parent,person,{client=null,editorHost,capabilitiesHost,onEdit,onSaved}){
  parent.querySelectorAll('[data-profile-affiliation-picker]').forEach(n=>n.recordPicker?.destroy());
  const id=person.id,profile=await request(`people/${id}/profile-details`);
  Object.assign(profile,normaliseProfileDetails(profile));
  const savedOrganisation=await readAffiliation(profile.contact.organisationId);
  function section(key,title,renderSummary,renderFields,editLabel='Edit '+title.toLowerCase()){
-  const box=node('section',null,'panel profile-details'),body=node('div'),forms=node('div'),editKey=id+'/'+key;box.append(node('h2',title),body,forms);parent.append(box);renderSummary(body,profile[key]);
+  const box=node('section',null,'panel profile-details'),body=node('div'),forms=node('div'),editKey=id+'/'+key;box.append(node('h2',title),body,forms);capabilitiesHost.append(box);renderSummary(body,profile[key]);
   const edit=action(editLabel,()=>{editing.add(editKey);draw();});body.append(edit);
   function draw(){edit.hidden=editing.has(editKey);forms.hidden=!editing.has(editKey);if(!editing.has(editKey)||forms.children.length)return;
-   const entry=profileEditor(forms,key,renderFields,title);prepareEditor(entry,forms);
+   profileEditor(forms,key,renderFields,title);
   }draw();
  }
  function profileEditor(forms,key,renderFields,title){
@@ -140,8 +159,16 @@ export async function renderProfileDetails(parent,person,{client=null}={}){
   const entry=editor(forms,'profile-details/'+editKey,{...structuredClone(profile[key]),version:profile.version},null,renderFields,`people/${id}/profile-details`,'PUT',d=>({requestId:d.requestId,version:d.version,section:key,details:{...Object.fromEntries(Object.keys(profile[key]).map(k=>[k,d[k]])),...(key==='contact'?{geocode:d.geocode??null}:{})}}),{onSaved:()=>{editing.delete(editKey);forms.querySelectorAll('[data-profile-affiliation-picker]').forEach(n=>n.recordPicker?.destroy());}});
   const save=entry.form.querySelector('button[type=submit]');save.dataset.label='Save '+title.toLowerCase();if(!entry.d.pending)save.textContent=save.dataset.label;return entry;
  }
- function prepareEditor(entry,forms){
-  const picker=entry.form.affiliationPicker;if(picker){bindAffiliationSave(entry,picker);let connected=entry.form.isConnected;const observer=new MutationObserver(()=>{if(entry.form.isConnected)connected=true;else if(connected){picker.destroy();observer.disconnect();}});observer.observe(document.body,{childList:true,subtree:true});}
+ function prepareEditor(entry){
+  const picker=entry.form.affiliationPicker;
+  if(!picker)return;
+  bindAffiliationSave(entry,picker);
+  entry.form.addEventListener('focusin',()=>{
+   const observer=new MutationObserver(()=>{
+    if(!entry.form.isConnected){picker.destroy();observer.disconnect();}
+   });
+   observer.observe(document.body,{childList:true,subtree:true});
+  },{once:true});
  }
  const box=node('section',null,'panel profile-details contact-overview'),overview=node('div');overview.className='contact-overview-grid';box.append(node('h2','Contact details'),overview);parent.append(box);
  const values=contactOverviewValues(person,profile,client);
@@ -164,42 +191,64 @@ export async function renderProfileDetails(parent,person,{client=null}={}){
  if(savedOrganisation){const affiliation=node('div',null,'contact-affiliation');affiliation.append(node('strong','Organisation'),link(savedOrganisation.name,'organisation/'+savedOrganisation.id));box.append(affiliation);}
  if(profile.contact.alliedHealthProfession)summary(box,[['Allied health profession',profile.contact.alliedHealthProfession==='other'?profile.contact.alliedHealthProfessionOther:ALLIED_HEALTH_PROFESSIONS.find(([key])=>key===profile.contact.alliedHealthProfession)?.[1]]]);
  if((person.membershipStatus&&person.membershipStatus!=='Not recorded')||person.cohorts?.length)summary(box,[['Membership status',person.membershipStatus],['Mailing groups',person.cohorts?.join(', ')]]);
- const otherAddresses=values.other.filter(([label])=>!(/phone/i.test(label)));
- if(otherAddresses.length){const other=node('details',null,'contact-other-details');other.append(node('summary','Other addresses'));summary(other,otherAddresses);box.append(other);}
- const editKey=id+'/contact',editArea=node('div',null,'contact-editor-area');editArea.id='contact-editor-'+id;
- const edit=action('Edit contact details',()=>{if(editing.has(editKey)){editing.delete(editKey);editArea.hidden=true;edit.setAttribute('aria-expanded','false');}else{editing.add(editKey);drawContactEditor();}});edit.classList.add('contact-editor-toggle');edit.setAttribute('aria-controls',editArea.id);box.append(edit,editArea);
- function drawContactEditor(){
-  const open=editing.has(editKey)||client&&clientNdisIsEditing(client.id);editArea.hidden=!open;edit.setAttribute('aria-expanded',String(Boolean(open)));if(!open||editArea.children.length)return;
-  editArea.append(node('h3','Edit contact details'));
-  const forms=node('div');editArea.append(forms);
-  const entry=contactRecordEditor(forms,person,profile,client,contactFields,()=>{editing.delete(editKey);forms.querySelector('[data-profile-affiliation-picker]')?.recordPicker?.destroy();});
-  prepareEditor(entry,forms);
-  if(client)editArea.append(clientNdisControl(client));
- }
+ const edit=action('Edit contact details',()=>{
+  onEdit();
+  editArea.querySelector('[role="tab"][aria-selected="true"]').focus();
+ });
+ edit.classList.add('contact-editor-toggle');box.append(edit);
+ const editArea=node('section',null,'panel contact-editor-area');
+ editArea.append(node('h2','Edit contact details'));editorHost.append(editArea);
+ const ndis=client?clientNdisControl(client):null;
+ const entry=contactRecordEditor(editArea,person,profile,client,contactFields,()=>{
+  contactGroups.delete(id);onSaved();
+ });
+ prepareEditor(entry);
+ if(ndis)editArea.append(ndis);
  function contactFields(form,d){
-  const identity=node('div',null,'contact-identity-row');form.append(identity);
+  const state=contactGroups.get(id)??{selected:'identity',lastEdited:'identity'};
+  const groups=adminSections(form,'Edit contact details',[
+   ['identity','Name & phones'],['addresses','Addresses'],['personal','Personal details'],['organisation','Organisation & status']
+  ],{selected:state.selected,onSelect:key=>{state.selected=key;contactGroups.set(id,state);if(ndis)ndis.hidden=key!=='personal';}});
+  for(const [key,panel] of groups.panels){
+   panel.dataset.contactGroup=key;
+   const remember=()=>{state.lastEdited=key;contactGroups.set(id,state);};
+   panel.addEventListener('input',remember);panel.addEventListener('change',remember);
+  }
+  form.addEventListener('draft-reveal',()=>groups.select(state.lastEdited));
+  if(ndis){ndis.hidden=state.selected!=='personal';ndis.addEventListener('draft-reveal',()=>groups.select('personal'));}
+  // Validate all four groups together and bring the first invalid control into view.
+  form.noValidate=true;
+  form.addEventListener('submit',event=>{
+   const invalid=Array.from(form.elements).find(control=>control.willValidate&&!control.validity.valid);
+   if(!invalid)return;
+   event.preventDefault();event.stopImmediatePropagation();
+   groups.select(invalid.closest('[data-contact-group]').dataset.contactGroup);
+   invalid.focus();invalid.reportValidity();
+  },true);
+  const phones=groups.panels.get('identity'),addresses=groups.panels.get('addresses');
+  const personal=groups.panels.get('personal'),organisation=groups.panels.get('organisation');
+  const identity=node('div',null,'contact-identity-row');phones.append(identity);
   form.addEventListener('input',()=>{d.allowDuplicate=false;});
   input(identity,'Full name',d,'name',120).required=true;input(identity,'Email address',d,'email',254,'email');
-  phoneFields(form,d);
-  if(client)clientContactFields(form,d,client);
-  if(client||hasRole(person,'Client')||profile.contact.disability||d.disability)input(form,'Disability',d,'disability',1000,'textarea').rows=2;
-  input(form,'Additional comments',d,'additionalComments',2000,'textarea');input(form,'Language',d,'language',120);input(form,'Date of birth',d,'dateOfBirth',10,'date');
-  const affiliation=createRecordPicker({label:'Organisation affiliation',kind:'organisations',selectedId:d.organisationId,onChange:id=>{d.organisationId=id;}});affiliation.element.setAttribute('data-profile-affiliation-picker','true');affiliation.element.recordPicker=affiliation;form.affiliationPicker=affiliation;form.append(affiliation.element);
+  phoneFields(phones,d);
+  if(client){contactPreferences(phones,d,client);clientAddressFields(addresses,d);}
+  correspondenceFields(addresses,d,client);
+  if(client||hasRole(person,'Client')||profile.contact.disability||d.disability)input(personal,'Disability',d,'disability',1000,'textarea').rows=2;
+  input(personal,'Additional comments',d,'additionalComments',2000,'textarea');
+  const personalRow=node('div',null,'contact-identity-row');personal.append(personalRow);
+  input(personalRow,'Language',d,'language',120);input(personalRow,'Date of birth',d,'dateOfBirth',10,'date');
+  const affiliation=createRecordPicker({label:'Organisation affiliation',kind:'organisations',selectedId:d.organisationId,showInitialResults:false,onChange:id=>{
+   d.organisationId=id;affiliation.search.dispatchEvent(new Event('change',{bubbles:true}));
+  }});
+  affiliation.element.setAttribute('data-profile-affiliation-picker','true');form.affiliationPicker=affiliation;organisation.append(affiliation.element);
   if(alliedHealth(person)||profile.contact.alliedHealthProfession||d.alliedHealthProfession){
-   const profession=field(form,'Allied health profession',d,'alliedHealthProfession','text',ALLIED_HEALTH_PROFESSIONS),other=input(form,'Other allied health profession',d,'alliedHealthProfessionOther',120);
+   const profession=field(organisation,'Allied health profession',d,'alliedHealthProfession','text',ALLIED_HEALTH_PROFESSIONS),other=input(organisation,'Other allied health profession',d,'alliedHealthProfessionOther',120);
    const updateProfession=()=>{other.parentElement.hidden=d.alliedHealthProfession!=='other';other.required=d.alliedHealthProfession==='other';if(d.alliedHealthProfession!=='other'){d.alliedHealthProfessionOther='';other.value='';}};profession.addEventListener('change',updateProfession);updateProfession();
   }
-  field(form,'Record status',d,'directoryStatus','text',DIRECTORY_STATUSES);
-  form.append(node('p','Inactive records remain available in history and search. Choose Current when the person returns. Needs review marks information to check; it does not merge or delete records. This status does not change sign-in accounts or permissions.','field-help'));
-  let addressParent=form;
-  if(client){
-   addressParent=node('details',null,'care-details');addressParent.open=Boolean(d.addressLine1||d.addressLine2||d.suburb||d.state||d.postcode);addressParent.append(node('summary','Separate contact address (optional)'),node('p','Use this for correspondence sent somewhere other than the residence. Work visits use the residential or work address selected above.','field-help'));form.append(addressParent);
-  }
-  const elements={addressLine1:input(addressParent,'Contact address line 1',d,'addressLine1',250),addressLine2:input(addressParent,'Contact address line 2',d,'addressLine2',250),suburb:input(addressParent,'Contact suburb or town',d,'suburb',120),state:input(addressParent,'Contact state or region',d,'state',80),postcode:input(addressParent,'Contact postcode',d,'postcode',20)};
-  attachAddressLookup(elements.addressLine1,{draft:d,geoField:'geocode',fields:{street:'addressLine1',suburb:'suburb',state:'state',postcode:'postcode',keys:['addressLine1','addressLine2','suburb','state','postcode'],elements}});
+  field(organisation,'Record status',d,'directoryStatus','text',DIRECTORY_STATUSES);
+  organisation.append(node('p','Inactive records remain available in history and search. Choose Current when the person returns, or Needs review to flag a record for checking. Staff sign-in access is managed in Account.','field-help'));
  }
- drawContactEditor();if(client)box.append(clientHistory(client));
- if(person.technician||(person.roles??[person.role]).includes('Technician'))section('capabilities','Technician capabilities',(body,d)=>{
+ if(capabilitiesHost)section('capabilities','Technician capabilities',(body,d)=>{
   summary(body,[['Visits clients',yesNo.find(x=>x[0]===d.visitClients)?.[1]],['Drives',yesNo.find(x=>x[0]===d.drives)?.[1]],['Vehicle details',d.vehicle],['Work interests and preferences',d.interests],['Equipment available',d.equipment.join(', ')],['Equipment details',d.equipmentNotes]]);
  },(form,d)=>{
   form.append(node('p','These details support discussion when assigning work. They do not establish qualifications, equipment ownership or availability for a particular job.','field-help'));

@@ -12,8 +12,10 @@ import {compareReferralIdentity,referralContactNumber,referralPersonName,referra
 import {reviewWebsiteReferrer} from './project-contacts.js';
 import {readFileBase64} from './project-care.js';
 import {validAttachmentName} from './attachment-name.js';
+import {adminSections} from './admin-sections.js';
 // Call-intake workflows. All records in this development workspace are fictional.
 const drafts = new Map();
+const personEditorSections = new WeakMap();
 registerDraftSource('workflow',()=>[...drafts].filter(([,d])=>d.dirty||d.pending).map(([key,d])=>({key,pending:Boolean(d.pending)})));
 let host;
 export const configureWorkflows = options => { host = options; };
@@ -48,7 +50,7 @@ function selectField(form, label, d, key, values, change) {
   input.addEventListener('change', () => { input.setCustomValidity(''); d[key] = input.value; touch(d); change?.(); }); l.append(input); form.append(l); return input;
 }
 function check(form, label, checked, change) {
-  const l = el('label', null, 'checkbox'); const input = el('input'); input.type = 'checkbox'; input.checked = checked; input.addEventListener('change', () => change(input.checked)); l.append(input, el('span', label)); form.append(l); return input;
+  const l = el('label', null, 'checkbox'); const input = el('input'); input.type = 'checkbox'; input.setAttribute('aria-label',label); input.checked = checked; input.addEventListener('change', () => change(input.checked)); l.append(input, el('span', label)); form.append(l); return input;
 }
 function lock(form, locked, retry) { form.querySelectorAll('.record-picker').forEach(n=>n.recordPicker?.setDisabled(locked));form.querySelectorAll('input,textarea,select,button').forEach(n => { n.disabled = n.dataset.keepDisabled === 'true' || (locked && n !== retry); }); }
 async function request(path, method = 'GET', body) {
@@ -258,7 +260,7 @@ function coordinationFields(form, d, directories, focus, target={}) {
     }
     const team=selectedRows;if(team.length){selectField(technicians,'Lead technician',d,'technicianId',team.map(t=>[t.id,t.name]));technicians.append(el('p','The lead is the main contact; every selected technical member is linked to this project.','field-help'));}
     const selected = directories.technicians.find(t => t.id === d.technicianId);
-    if(selected)technicians.append(link('View '+selected.name+' — qualifications & clearances','person/'+selected.id));
+    if(selected)technicians.append(link('View '+selected.name+' — qualifications & clearances','person/'+selected.id+'/qualifications'));
     d.needsAcknowledgement = team.some(t=>t.availability !== 'available'||!d.requiredSkills.every(s=>t.skills.includes(s))||!locationMatches(t));
     if (d.needsAcknowledgement) { technicians.append(note('Check this allocation: the recorded skills, general allocation status or location need a conversation. This is not an eligibility or safety assessment.')); check(technicians, 'I have reviewed the skill / availability / location warning', d.assignmentAcknowledged ?? false, on => { d.assignmentAcknowledged = on; touch(d); }); }
     const current=()=>form.isConnected&&technicians.isConnected&&generation===calendarGeneration;
@@ -829,9 +831,10 @@ async function editCoordination(view,id,options={}) {
   else if(d.version!==project.version)compare(project);
 }
 
-async function linkContact(view,id,initialRole='Occupational therapist') {
+async function linkContact(view,id,initialRole='Occupational therapist',origin) {
   const client=await request('clients/'+id);const key='contact/'+id;const d=getDraft(key,{mode:'existing',personId:'',role:initialRole,relationshipLabel:'',name:'',phone:'',email:'',language:'English',allowDuplicate:false,personRequestId:crypto.randomUUID()});
-  title(view,'Link a contact',`Client: ${client.person.name}. This links a person to the client, not to every project.`, 'client/'+id);
+  const contactsRoute=personRecordReturn(origin,client.person.id,id)??'client/'+id+'/contacts';
+  title(view,'Link a contact',`Client: ${client.person.name}. This links a person to the client, not to every project.`,contactsRoute);
   const box=panel('Contact details');const form=el('form',null,'form-grid');trackDraftForm(form,'workflow',key,{label:'Client contact',context:client.person.name+' · '+client.id});selectField(form,'Relationship to client',d,'role',[['Occupational therapist','Occupational therapist (OT)'],['Carer','Carer'],['Referrer','Referrer']],()=>{d.personId='';drawPerson();});
   field(form,'Relationship description (optional)',d,'relationshipLabel',{max:120});form.append(el('p','For example: parent, guardian or support coordinator. Multiple contacts can be linked; the preferred contact is selected separately in Client details.','field-help'));
   const mode=el('div',null,'actions');const slot=el('div');
@@ -843,14 +846,14 @@ async function linkContact(view,id,initialRole='Occupational therapist') {
     else{const picker=createRecordPicker({label:'Existing person',kind:'people',role:d.role,selectedId:d.personId,required:true,onChange:(id,item)=>{if(id===client.person.id){d.personId='';void picker.setValue('');return;}d.personId=id;touch(d);}});picker.element.recordPicker=picker;slot.append(picker.element,el('p',`Search people with the ${d.role} role. A person can have multiple roles. Saved selections are retained for review; linking still checks the current role.`,'field-help'));}
 
   }
-  drawPerson();const notice=el('div');const actions=el('div',null,'actions');const submit=saveButton('Link contact');actions.append(submit,cancel(form,d,key,'client/'+id));form.append(notice,actions);box.append(form);view.append(box);
+  drawPerson();const notice=el('div');const actions=el('div',null,'actions');const submit=saveButton('Link contact');actions.append(submit,cancel(form,d,key,contactsRoute));form.append(notice,actions);box.append(form);view.append(box);
   form.addEventListener('submit',async e=>{e.preventDefault();if(!valid(form)||host.isSaving())return;
     if(d.mode==='new'&&!d.personId){host.setSaving(true);lock(form,true);notice.replaceChildren(note('Saving the contact…'));
       try{d.dirty=true;d.personPending??={requestId:d.personRequestId,name:d.name.trim(),email:d.email.trim(),phone:d.phone.trim(),language:d.language.trim(),role:d.role,allowDuplicate:d.allowDuplicate};const person=await request('people','POST',d.personPending);d.personPending=null;d.personId=person.id;d.mode='existing';drawPerson();}
       catch(error){if(error.status){d.personPending=null;d.personRequestId=crypto.randomUUID();}notice.replaceChildren(note(error.status?error.message:'Contact save was not confirmed. Retry safely using the same details.',true));if(error.data?.candidates){for(const p of error.data.candidates){const candidateId=p.type==='client'?p.personId:p.id;let candidate;try{candidate=(await request('selections/people/'+candidateId)).item;}catch{}if(candidate&&matchesRelationship(candidate))notice.append(button(`Use ${p.name}`,()=>{d.personId=candidateId;d.mode='existing';drawPerson();notice.replaceChildren();}));else notice.append(el('p',`${p.name} already exists but is not available as a ${d.role.toLowerCase()}. Review their profile in People before linking.`,'field-help'));}notice.append(button('This is a different person — create separate contact',()=>{d.allowDuplicate=true;d.personRequestId=crypto.randomUUID();form.requestSubmit();}));}host.setSaving(false);return;}
       finally{refreshDraftReview();host.setSaving(false);lock(form,Boolean(d.personPending),submit);if(d.personPending)submit.textContent='Retry save safely';}
     }
-    await save(form,d,notice,submit,`clients/${id}/contacts`,'POST',{requestId:d.requestId,personId:d.personId,role:d.role,relationshipLabel:d.relationshipLabel??''},()=>{drafts.delete(key);host.announce('Contact linked.');location.hash='client/'+id;});
+    await save(form,d,notice,submit,`clients/${id}/contacts`,'POST',{requestId:d.requestId,personId:d.personId,role:d.role,relationshipLabel:d.relationshipLabel??''},()=>{drafts.delete(key);host.announce('Contact linked.');location.hash=contactsRoute;});
   });
   if(d.pending||d.personPending){notice.append(note('A previous save was not confirmed. Retry using the same details.'));lock(form,true,submit);submit.textContent='Retry save safely';}
 }
@@ -861,33 +864,39 @@ export function addClientContactActions(box,client) {
     row.append(button(`Unlink ${c.name}`,()=>{const preferred=client.details?.preferredContact==='representative'&&client.details.representativePersonId===c.personId,otherLink=client.contacts.some(other=>other.personId===c.personId&&other.role!==c.role);const impact=preferred?(otherLink?' Another contact link to this preferred representative will remain.':' This is the client’s preferred representative. Unlinking will make intake details incomplete. Review Client details afterward and choose the client or another linked representative.'):'';const prompt=note(`Remove ${c.name} from this client’s contacts? The person record and project links will remain.${impact}`);const d={requestId:crypto.randomUUID()};const form=el('form');const submit=saveButton('Unlink contact');form.append(submit,button('Keep contact',()=>prompt.remove()));const feedback=el('div');form.append(feedback);prompt.append(form);row.append(prompt);form.addEventListener('submit',e=>{e.preventDefault();save(form,d,feedback,submit,`clients/${client.id}/contacts/remove`,'POST',{requestId:d.requestId,personId:c.personId,role:c.role},()=>{host.refresh();});});},'text-button'));box.append(row);}
 }
 export async function renderWorkflow(view,route,arg,options={}) {
-  if(route==='new-person'||route==='edit-person')await personProfile(view,route==='edit-person'?arg:null);
+  if(route==='new-person'||route==='edit-person')await personProfile(view,route==='edit-person'?arg:null,options.recordReturn);
   else if(route==='new-client')await newClient(view,arg);
   else if(route==='new-project')await newProject(view,arg);
-  else if(route==='link-contact')await linkContact(view,arg);
-  else if(route==='link-referrer')await linkContact(view,arg,'Referrer');
+  else if(route==='link-contact')await linkContact(view,arg,undefined,options.recordReturn);
+  else if(route==='link-referrer')await linkContact(view,arg,'Referrer',options.recordReturn);
   else if(route==='coordination')await editCoordination(view,arg,options);
-  else if(['organisation-category','edit-organisation','new-organisation'].includes(route))await organisationCategory(view,route==='new-organisation'?null:arg);
+  else if(['organisation-category','edit-organisation','new-organisation'].includes(route))await organisationCategory(view,route==='new-organisation'?null:arg,options.recordReturn);
   else return false;
   return true;
 }
 
-async function personProfile(view, id) {
+function personRecordReturn(origin,personId,clientId){
+  const [type,id]=origin?.split('/')??[];
+  return id&&((type==='person'&&id===personId)||(type==='client'&&id===clientId))?origin:null;
+}
+
+async function personProfile(view, id, origin) {
   const [catalogue, person] = await Promise.all([request('person-options'), id ? request('people/' + id) : null]);
   const rolesOnly=Boolean(id)&&location.hash.split('/')[2]==='roles';
   const key = id ? (rolesOnly?'person-roles/':'person/') + id : 'new-person';
   const d = getDraft(key, { name:person?.name ?? '', email:person?.email ?? '', phone:person?.phone ?? '', language:'English', ...(!id?emptyIntakeAddress:{}),roles:person?.roles ?? [], membershipStatus:person?.membershipStatus??'Not recorded', cohorts:person?.cohorts??[], skills:person?.technician?.skills ?? [], availability:person?.technician?.availability ?? 'unknown', version:person?.version, allowDuplicate:false });
   if(person)reconcileContactDraft(d,person);
+  const returnTo=person?(personRecordReturn(origin,person.id,person.clientId)??'person/'+id):'people';
+  view.append(link(person?'← Back to '+person.name:'← Back to people',returnTo,'breadcrumb'));
   title(view, rolesOnly?'Edit roles & membership':id?'Edit person':'New person', rolesOnly?person.name:'Record each person once and select all of their directory roles.');
-  view.append(link('← Back to people', 'people', 'breadcrumb'));
-  const box = panel('Person details'), form = el('form', null, 'form-grid');trackDraftForm(form,'workflow',key,{label:'Person details',context:person?person.name+' · '+person.id:'New person'});
+  const box = panel(rolesOnly?null:'Person details'), form = el('form', null, 'form-grid');trackDraftForm(form,'workflow',key,{label:rolesOnly?'Roles & membership':'Person details',context:person?person.name+' · '+person.id:'New person'});
   if(!rolesOnly){field(form,'Full name',d,'name',{required:true});field(form,'Phone number',d,'phone',{type:'tel',max:40});field(form,'Email address',d,'email',{type:'email',max:200});}
   if(!id){field(form,'Language',d,'language',{max:120});intakeAddressFields(form,d,false);}
   const roles = el('fieldset'); roles.classList.add('person-role-options'); roles.append(el('legend','Directory roles'),el('p','Select Technician to make this person available for project teams. Directory roles are separate from mailing groups and sign-in accounts.','field-help'));
   const mailing=el('fieldset');mailing.append(el('legend','Membership and mailing groups'));
   selectField(mailing,'Membership status',d,'membershipStatus',MEMBERSHIP_STATUSES.map(value=>[value,value]));
-  const groupList=el('details');groupList.open=Boolean(d.cohorts.length);
-  groupList.append(el('summary','Mailing groups'),el('p','Select all groups that apply. Record membership status separately for the All members mailing list.','field-help'));
+  const groupList=el('fieldset');
+  groupList.append(el('legend','Mailing groups'),el('p','Select all groups that apply. Record membership status separately for the All members mailing list.','field-help'));
   const groupChecks=el('div',null,'skill-options');
   for(const cohort of MAILING_COHORTS)check(groupChecks,cohort,d.cohorts.includes(cohort),on=>{d.cohorts=on?[...d.cohorts,cohort]:d.cohorts.filter(name=>name!==cohort);touch(d);});
   groupList.append(groupChecks);mailing.append(groupList);
@@ -914,9 +923,20 @@ async function personProfile(view, id) {
   roles.addEventListener('change',showRoleDetails);
   showRoleDetails();
   tech.hidden=!d.roles.includes('Technician');
-  form.append(roles,tech,followUp,mailing,el('p','Administrator is a recorded role only. It does not create a login or grant access to this application.','field-help'));
+  const state=personEditorSections.get(d)??{selected:'roles',edited:'roles'};
+  personEditorSections.set(d,state);
+  const sections=adminSections(form,'Roles and membership sections',[
+    ['roles','Directory roles'],['membership','Membership & mailing']
+  ],{selected:state.selected,onSelect:section=>{state.selected=section;}});
+  sections.panels.get('roles').append(roles,tech,followUp,el('p','Administrator is a recorded role only. It does not create a login or grant access to this application.','field-help'));
+  sections.panels.get('membership').append(mailing);
+  for(const [name,body] of sections.panels){
+    body.addEventListener('input',()=>{state.edited=name;});
+    body.addEventListener('change',()=>{state.edited=name;});
+  }
+  form.addEventListener('draft-reveal',()=>sections.select(state.edited));
   const notice=el('div'), actions=el('div',null,'actions'), submit=saveButton(id?'Save profile':'Save person');
-  actions.append(submit,cancel(form,d,key,id?'person/'+id:'people'));form.append(notice,actions);box.append(form);view.append(box);
+  actions.append(submit,cancel(form,d,key,returnTo));form.append(notice,actions);box.append(form);view.append(box);
   function duplicate(candidates) {
     notice.append(el('h2','Please check these existing records'));
     for(const candidate of candidates) notice.append(link(`${candidate.name} — open existing profile`, 'person/'+(candidate.personId??candidate.id), 'duplicate-result'));
@@ -928,19 +948,21 @@ async function personProfile(view, id) {
   }
   form.addEventListener('submit',async e=>{
     e.preventDefault();if(!valid(form))return;
-    if(!d.roles.length){notice.replaceChildren(note('Choose at least one role for this person.',true));return;}
+    if(!d.roles.length){sections.select('roles');notice.replaceChildren(note('Choose at least one role for this person.',true));roles.querySelector('input:not(:disabled)')?.focus();return;}
     const payload={requestId:d.requestId,name:d.name.trim(),email:d.email.trim(),phone:d.phone.trim(),roles:d.roles,...(id?{}:{language:d.language.trim(),...intakeAddressPayload(d)}),membershipStatus:d.membershipStatus,cohorts:d.cohorts,technician:d.roles.includes('Technician')?{skills:d.skills,availability:d.availability}:null,allowDuplicate:d.allowDuplicate,...(id?{version:d.version}:{})};
-    await save(form,d,notice,submit,id?`people/${id}/profile`:'people',id?'PUT':'POST',payload,p=>{drafts.delete(key);host.announce('Person profile saved.');location.hash='person/'+p.id;},candidates=>duplicate(candidates));
+    await save(form,d,notice,submit,id?`people/${id}/profile`:'people',id?'PUT':'POST',payload,p=>{drafts.delete(key);host.announce('Person profile saved.');location.hash=id?returnTo:'person/'+p.id;},candidates=>duplicate(candidates));
     if(id&&notice.querySelector('[role=alert]')&&!d.pending) notice.append(button('Compare latest profile',()=>host.refresh()));
   });
   if(d.pending){lock(form,true,submit);submit.textContent='Retry save safely';notice.append(note('A previous save could not be confirmed. Retry it before changing these details.'));}
 }
 
-async function organisationCategory(view,id){
+async function organisationCategory(view,id,origin){
  const item=id?await request('organisations/'+id):null,directory=await request('organisations'),key=id?'edit-organisation/'+id:'new-organisation',d=getDraft(key,{name:item?.name||'',role:item?.role||'',description:item?.description||'',category:item?.category||'',email:item?.email||'',website:item?.website||'',phone:item?.phone||'',ndisProviderNumber:item?.ndisProviderNumber||'',contactName:item?.contactName||'',directoryStatus:item?.directoryStatus??'current',...(id?{version:item.version}:{})});
  for(const key of ['website','phone','ndisProviderNumber','contactName'])d[key]??=item?.[key]||'';
  d.directoryStatus??=item?.directoryStatus??'current';d.roles??=item?.roles?.length?[...item.roles]:d.role?[d.role]:[];d.allowDuplicate??=false;if(!d.dirty&&!d.pending)baselineDraft(d,true);
- title(view,id?'Edit organisation':'New organisation',id?item.name:'Record an organisation once, then link it to projects as needed.');view.append(link(id?'Back to organisation':'Back to organisations',id?'organisation/'+id:'organisations','breadcrumb'));
+ const returnTo=item?(origin?.split('/').slice(0,2).join('/')==='organisation/'+id?origin:'organisation/'+id):'organisations';
+ view.append(link(item?'← Back to '+item.name:'← Back to organisations',returnTo,'breadcrumb'));
+ title(view,id?'Edit organisation':'New organisation',id?item.name:'Record an organisation once, then link it to projects as needed.');
  const box=panel('Organisation details'),form=el('form',null,'form-grid');trackDraftForm(form,'workflow',key,{label:'Organisation details',context:item?item.name+' · '+item.id:'New organisation'});
  field(form,'Organisation name',d,'name',{required:true,max:200});
  const suggest=(label,key,values,help)=>{const input=field(form,label,d,key,{required:key==='role',max:key==='role'?120:80,help});const list=el('datalist');list.id='organisation-'+key+'-options';for(const value of [...new Set(values.filter(Boolean))].sort((a,b)=>a.localeCompare(b,'en-AU'))){const option=el('option');option.value=value;list.append(option);}input.setAttribute('list',list.id);form.append(list);};
@@ -956,9 +978,9 @@ async function organisationCategory(view,id){
  field(form,'Phone number',d,'phone',{type:'tel',max:40});
  field(form,'NDIS provider number',d,'ndisProviderNumber',{max:80,help:'The organisation’s provider number, if known. This is separate from a client’s NDIS participant number.'});
  field(form,'Contact name',d,'contactName',{max:200});
- const notice=el('div'),actions=el('div',null,'actions'),submit=saveButton(id?'Save organisation details':'Create organisation');actions.append(submit,cancel(form,d,key,id?'organisation/'+id:'organisations'));form.append(notice,actions);box.append(form);view.append(box);
+ const notice=el('div'),actions=el('div',null,'actions'),submit=saveButton(id?'Save organisation details':'Create organisation');actions.append(submit,cancel(form,d,key,returnTo));form.append(notice,actions);box.append(form);view.append(box);
  if(id&&d.version!==item.version){notice.append(note('This organisation changed. Compare the latest saved details before retaining your draft.',true));const latest=el('dl',null,'record-details');for(const [label,k] of [['Name','name'],['Type','role'],['Notes','description'],['Category','category'],['Email','email'],['Website','website'],['Phone','phone'],['NDIS provider number','ndisProviderNumber'],['Contact name','contactName'],['Directory status','directoryStatus']])latest.append(el('dt',label),el('dd',item[k]||'Not recorded'));notice.append(latest,button('Use latest version with my draft',()=>{d.version=item.version;d.reviewedConflict=true;d.requestId=crypto.randomUUID();notice.replaceChildren(note('Latest version acknowledged. Review all organisation details, then save.'));}));}
- form.addEventListener('submit',e=>{e.preventDefault();if(!valid(form))return;if(!d.roles.length){notice.replaceChildren(note('Choose at least one organisation role.',true));return;}const payload={requestId:d.requestId,...(id?{version:d.version}:{}),...Object.fromEntries(['name','description','category','email','website','phone','ndisProviderNumber','contactName','directoryStatus'].map(k=>[k,d[k].trim()])),role:d.roles[0],roles:d.roles,allowDuplicate:d.allowDuplicate};save(form,d,notice,submit,id?'organisations/'+id+'/profile':'organisations',id?'PUT':'POST',payload,result=>{drafts.delete(key);host.announce(id?'Organisation details saved.':'Organisation created.');location.hash='organisation/'+result.id;},candidates=>{notice.append(el('h2','Please check these existing organisations'));for(const c of candidates)notice.append(link(c.name+' — open existing record','organisation/'+c.id,'duplicate-result'));notice.append(button('This is a different organisation — save anyway',()=>{d.allowDuplicate=true;d.requestId=crypto.randomUUID();form.requestSubmit();}));});});
+ form.addEventListener('submit',e=>{e.preventDefault();if(!valid(form))return;if(!d.roles.length){notice.replaceChildren(note('Choose at least one organisation role.',true));return;}const payload={requestId:d.requestId,...(id?{version:d.version}:{}),...Object.fromEntries(['name','description','category','email','website','phone','ndisProviderNumber','contactName','directoryStatus'].map(k=>[k,d[k].trim()])),role:d.roles[0],roles:d.roles,allowDuplicate:d.allowDuplicate};save(form,d,notice,submit,id?'organisations/'+id+'/profile':'organisations',id?'PUT':'POST',payload,result=>{drafts.delete(key);host.announce(id?'Organisation details saved.':'Organisation created.');location.hash=id?returnTo:'organisation/'+result.id;},candidates=>{notice.append(el('h2','Please check these existing organisations'));for(const c of candidates)notice.append(link(c.name+' — open existing record','organisation/'+c.id,'duplicate-result'));notice.append(button('This is a different organisation — save anyway',()=>{d.allowDuplicate=true;d.requestId=crypto.randomUUID();form.requestSubmit();}));});});
  form.addEventListener('input',e=>{if(e.target.name==='name'||e.target.name==='email')d.allowDuplicate=false;});
  if(d.pending){lock(form,true,submit);submit.textContent='Retry save safely';notice.append(note('A previous save could not be confirmed. Retry it before changing these details.'));}
 }
