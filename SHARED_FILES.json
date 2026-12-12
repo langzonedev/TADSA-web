@@ -1,5 +1,5 @@
 {
-  "sourceRevision": "7561bbf0e179eadf483aabf3b3e3ecb1e0ddf917",
+  "sourceRevision": "bf7eb13d5a7a008f5758f491941be207e2c28460",
   "note": "Content hashes are authoritative; source working tree may contain the current uncommitted integration.",
   "files": {
     "assets/fw-assessment-form.docx": {
@@ -234,7 +234,7 @@
     },
     "profile-details-model.js": {
       "source": "public/profile-details-model.js",
-      "sha256": "2ca7ff3ce176aa8196c1f46bfe59b46bb30797aadd364ccb6e890ebfd8f83278",
+      "sha256": "4d6311c7426bcdc72e503841f750da7f02b7b28f0666835a03878b8f897670d6",
       "transform": null
     },
     "project-details.js": {
@@ -289,7 +289,7 @@
     },
     "accounts.js": {
       "source": "public/accounts.js",
-      "sha256": "061ac6f834d55d669f8b518977d1b6abb466c63f2ce7ebf369a45c8dd5938faf",
+      "sha256": "2586bdb4a8125974d5b784ec1b117cb659aafb989954be6075e515bd67683d54",
       "transform": null
     },
     "reports.js": {
@@ -314,7 +314,7 @@
     },
     "app.js": {
       "source": "public/app.js",
-      "sha256": "3abf86f4fd9425fcbee25c70350d0dd173eb43b2abf9e0719294d9f5099aafe1",
+      "sha256": "4afd4c7b83f34f6e513e3943ae1af506776184d0a7c60a0f74476862e3cdb92c",
       "transform": null
     },
     "settings.js": {
@@ -334,7 +334,7 @@
     },
     "workflows.js": {
       "source": "public/workflows.js",
-      "sha256": "980a02ac6f47dcb510f5a38ce7baefd0f99904d6b9d703465a01ce4e88fb32b0",
+      "sha256": "ebee7b2628b1c5ab65692fe1bc155c090ed86686399f1954e196782a66d817bc",
       "transform": null
     },
     "operations.js": {
@@ -405,5 +405,5 @@
       "transform": "Replace boot entry with device adapter and PWA metadata; truthful device storage disclosure"
     }
   },
-  "shellHash": "e1bfb4f7b5fe329ef8a40555e942da7f04f3bc7c8693f89f75ab50e827266227"
+  "shellHash": "39a0ac946f117447bc1a8ce5ace8e83d06c9ef539450ab190fe04e382177504f"
 }

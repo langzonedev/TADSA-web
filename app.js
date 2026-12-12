@@ -9,7 +9,7 @@ import {residentialAddressText} from './client-address.js';
 import {auditReferenceIds,auditAction,auditChanges,formatValue as displayValue} from './record-values.js';
 import {renderProfileDetails} from './profile-details.js';
 import {adminSections} from './admin-sections.js';
-import {recordDirectoryStatus,DIRECTORY_STATUSES} from './profile-details-model.js';
+import {directoryRoleLabel,recordDirectoryStatus,DIRECTORY_STATUSES} from './profile-details-model.js';
 import {renderProjectDetails,renderProjectCoordinator,renderProjectFeedback} from './project-details.js';
 import {intakeChannelLabels,referralPreferredContact} from './website-referral.js';
 import {needsManualReferrerReview,referrerIdentity} from './website-referral-matches.js';
@@ -187,7 +187,9 @@ function inspect(item, kind, slot, options = {}) {
     if (!item.relationships.length) contacts.append(el('p','No assignments recorded.'));
     body.append(contacts);
   } else {
-    const name = nameOf(item); body.append(avatar(name), el('h2', name), el('p', kind === 'clients' ? 'Client record' : item.role));
+    const name = nameOf(item);
+    const roleText = kind === 'people' ? (item.roles || [item.role]).map(directoryRoleLabel).join(', ') : item.role;
+    body.append(avatar(name), el('h2', name), el('p', kind === 'clients' ? 'Client record' : roleText));
     const context = el('div', undefined, 'inspector-section');
     if (kind === 'clients') context.append(details([['Email', item.person.email], ['Phone', item.person.phone], ['Linked projects', item.projects.length]]));
     else if (kind === 'people') context.append(details([['Email', item.email||'Not recorded'], ['Phone', options.phone??(item.phone||'Not recorded')], ['Linked projects', item.projects.length]]));
@@ -267,7 +269,7 @@ async function register(view, kind) {
           const roles=[...data.roles];
           if(role&&!roles.some(item=>item.role===role))roles.push({role,total:0});
           roleFilter.replaceChildren(allRoles,...roles.map(item=>{
-            const option=el('option',item.role+' ('+item.total+')');option.value=item.role;return option;
+            const option=el('option',directoryRoleLabel(item.role)+' ('+item.total+')');option.value=item.role;return option;
           }));
           roleFilter.value=role;
         }
@@ -285,7 +287,7 @@ async function register(view, kind) {
         }
         thead.append(header);table.append(thead);
         const today=isProject?adelaideToday():null;
-        for(const item of data.items){const row=el('tr');row.dataset.id=item.id;const first=el('td'),open=link('',typeOf(kind)+'/'+item.id,'row-open');open.setAttribute('aria-label','Open '+(isProject?item.title:item.name));const name=el('span');name.append(el('span',isProject?item.title:item.name,'row-title'),el('span',(isProject?[item.reference]:[item.reference,item.email,item.suburb,item.postcode]).filter(Boolean).join(' · '),'row-sub'));if(!isProject&&item.directoryStatus!=='current')name.append(el('small',item.directoryStatus==='inactive'?'Inactive':'Needs review'));open.append(name);first.append(open);const rowActions=isProject?first:el('div',undefined,'directory-row-actions');if(!isProject&&item.clientId){const clientRecord=link('Client record','client/'+item.clientId,'text-button');clientRecord.setAttribute('aria-label','Client record for '+item.name);rowActions.append(clientRecord);}const quick=button('Quick view',()=>void preview(item.id,quick),'text-button row-preview');quick.setAttribute('aria-label','Quick view for '+(isProject?item.title:item.name));quick.setAttribute('aria-controls',inspector.id);quick.setAttribute('aria-expanded','false');rowActions.append(quick);if(!isProject)first.append(rowActions);row.append(first);if(isProject){row.append(el('td',item.clientName),el('td',registerStatus(item)));const projectState=el('td',item.projectStatus,'project-stage-cell');if(item.invoiceRequired&&item.status!=='closed')projectState.append(el('span','Invoice required','badge invoice'));const date=el('td',undefined,'project-review-date');if(item.reviewDate){const overdue=item.reviewDate<today;date.append(el('span',reviewDateText(item.reviewDate),overdue?'overdue-date':''));if(overdue)date.append(el('small','Overdue','overdue-label'));}row.append(projectState,date);}else{row.append(el('td',item.roles.join(', ')||'No current role'));if(kind==='organisations')row.append(el('td',item.category||'Not specified'));row.append(el('td',String(item.projectCount)));}
+        for(const item of data.items){const row=el('tr');row.dataset.id=item.id;const first=el('td'),open=link('',typeOf(kind)+'/'+item.id,'row-open');open.setAttribute('aria-label','Open '+(isProject?item.title:item.name));const name=el('span');name.append(el('span',isProject?item.title:item.name,'row-title'),el('span',(isProject?[item.reference]:[item.reference,item.email,item.suburb,item.postcode]).filter(Boolean).join(' · '),'row-sub'));if(!isProject&&item.directoryStatus!=='current')name.append(el('small',item.directoryStatus==='inactive'?'Inactive':'Needs review'));open.append(name);first.append(open);const rowActions=isProject?first:el('div',undefined,'directory-row-actions');if(!isProject&&item.clientId){const clientRecord=link('Client record','client/'+item.clientId,'text-button');clientRecord.setAttribute('aria-label','Client record for '+item.name);rowActions.append(clientRecord);}const quick=button('Quick view',()=>void preview(item.id,quick),'text-button row-preview');quick.setAttribute('aria-label','Quick view for '+(isProject?item.title:item.name));quick.setAttribute('aria-controls',inspector.id);quick.setAttribute('aria-expanded','false');rowActions.append(quick);if(!isProject)first.append(rowActions);row.append(first);if(isProject){row.append(el('td',item.clientName),el('td',registerStatus(item)));const projectState=el('td',item.projectStatus,'project-stage-cell');if(item.invoiceRequired&&item.status!=='closed')projectState.append(el('span','Invoice required','badge invoice'));const date=el('td',undefined,'project-review-date');if(item.reviewDate){const overdue=item.reviewDate<today;date.append(el('span',reviewDateText(item.reviewDate),overdue?'overdue-date':''));if(overdue)date.append(el('small','Overdue','overdue-label'));}row.append(projectState,date);}else{row.append(el('td',(kind==='people'?item.roles.map(directoryRoleLabel):item.roles).join(', ')||'No current role'));if(kind==='organisations')row.append(el('td',item.category||'Not specified'));row.append(el('td',String(item.projectCount)));}
           row.setAttribute('role','row');
           for(const [index,cell] of Array.from(row.cells).entries()){
             cell.setAttribute('role','cell');
@@ -365,7 +367,7 @@ async function search(view, term) {
 function recordHeader(view, eyebrow, title, meta, action) { view.dataset.recordContext??=title+' · '+(location.hash.split('/')[1]||eyebrow); const header = el('div', undefined, 'record-header'); const text = el('div'); text.append(el('div', eyebrow, 'eyebrow'), el('h1', title)); if (meta) text.append(meta); header.append(text); if (action) header.append(action); view.append(header); return header; }
 function contactRoles(person){
   const meta=el('div',undefined,'record-meta contact-roles');meta.setAttribute('aria-label','Contact roles');
-  for(const role of person.roles?.length?person.roles:[person.role||'Role not recorded'])meta.append(el('span',role,'contact-role'));
+  for(const role of person.roles?.length?person.roles:[person.role||'Role not recorded'])meta.append(el('span',directoryRoleLabel(role),'contact-role'));
   return meta;
 }
 async function client(view,id){

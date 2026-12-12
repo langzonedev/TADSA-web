@@ -1,4 +1,8 @@
 import {preserveGeocode} from './location-geocode.js';
+export function directoryRoleLabel(role) {
+ return role === 'Administrator' ? 'Administrator (directory role only)' : role;
+}
+
 export const participantNumberPattern='[0-9]( *[0-9]){8}';
 const participantNumber=new RegExp('^'+participantNumberPattern+'$');
 export const validParticipantNumber=value=>typeof value==='string'&&value.length<=30&&participantNumber.test(value);

@@ -1,5 +1,5 @@
 import {rankTechnicians,clientMatchLocation,workRegion,technicianMatchesFilters} from './technician-location-model.js';
-import {MEMBERSHIP_STATUSES,MAILING_COHORTS,matchingPersonRoles,participantNumberPattern} from './profile-details-model.js';
+import {MEMBERSHIP_STATUSES,MAILING_COHORTS,directoryRoleLabel,matchingPersonRoles,participantNumberPattern} from './profile-details-model.js';
 import {registerDraftSource,trackDraftForm,refreshDraftReview,baselineDraft,draftChanged} from './draft-review.js';
 import {organisationRoleSuggestions} from './organisation-model.js';
 import {reconcileContactDraft} from './contact-draft.js';
@@ -907,7 +907,7 @@ async function personProfile(view, id, origin) {
   selectField(tech,'General allocation status',d,'availability',catalogue.availability.map(v=>[v,v==='unknown'?'Not recorded':v==='unavailable'?'Unavailable':v==='limited'?'Limited availability':'Available']));
   for(const role of catalogue.roles){
     if(role==='Occupational therapist'&&!person?.roles?.includes(role))continue;
-    const label=role==='Allied-health contact'?'Allied health':role==='Occupational therapist'?'Occupational therapist (existing role)':role;
+    const label=role==='Allied-health contact'?'Allied health':role==='Occupational therapist'?'Occupational therapist (existing role)':directoryRoleLabel(role);
     const input=check(roles,label,d.roles.includes(role),on=>{d.roles=on?[...d.roles,role]:d.roles.filter(r=>r!==role);tech.hidden=!d.roles.includes('Technician');touch(d);});
     if(role==='Client'&&person?.clientId){input.disabled=true;input.dataset.keepDisabled='true';}
   }
@@ -928,7 +928,7 @@ async function personProfile(view, id, origin) {
   const sections=adminSections(form,'Roles and membership sections',[
     ['roles','Directory roles'],['membership','Membership & mailing']
   ],{selected:state.selected,onSelect:section=>{state.selected=section;}});
-  sections.panels.get('roles').append(roles,tech,followUp,el('p','Administrator is a recorded role only. It does not create a login or grant access to this application.','field-help'));
+  sections.panels.get('roles').append(roles,tech,followUp);
   sections.panels.get('membership').append(mailing);
   for(const [name,body] of sections.panels){
     body.addEventListener('input',()=>{state.edited=name;});
@@ -943,7 +943,7 @@ async function personProfile(view, id, origin) {
     notice.append(button('These details are correct — save anyway',()=>{d.allowDuplicate=true;d.requestId=crypto.randomUUID();form.requestSubmit();}));
   }
   if(id&&d.version!==person.version&&!d.pending) {
-    notice.append(note('This profile changed since you started. Compare the latest details before saving your draft.',true),reviewList([['Name',person.name],['Phone',person.phone||'None'],['Email',person.email||'None'],['Roles',person.roles.join(', ')],['Membership status',person.membershipStatus??'Not recorded'],['Mailing groups',person.cohorts?.join(', ')||'None recorded'],['Skills',person.technician?.skills.join(', ')||'None'],['General allocation status',person.technician?.availability||'Not a technician']]));
+    notice.append(note('This profile changed since you started. Compare the latest details before saving your draft.',true),reviewList([['Name',person.name],['Phone',person.phone||'None'],['Email',person.email||'None'],['Roles',person.roles.map(directoryRoleLabel).join(', ')],['Membership status',person.membershipStatus??'Not recorded'],['Mailing groups',person.cohorts?.join(', ')||'None recorded'],['Skills',person.technician?.skills.join(', ')||'None'],['General allocation status',person.technician?.availability||'Not a technician']]));
     notice.append(button('Use latest version with my draft',()=>{d.version=person.version;d.reviewedConflict=true;d.requestId=crypto.randomUUID();notice.replaceChildren(note('Latest version acknowledged. Review your draft, then save.'));}));
   }
   form.addEventListener('submit',async e=>{

@@ -17,7 +17,7 @@ export async function accountRequest(path, body, method = 'POST') {
   return data;
 }
 
-const roleName = role => role === 'administrator' ? 'Account administrator' : 'Office coordinator';
+const roleName = role => role === 'administrator' ? 'Account administrator (staff sign-in)' : 'Office coordinator';
 const activeLabel = account => account.active ? 'Active' : 'Inactive';
 
 function button(text, cls = 'secondary', type = 'button') {
@@ -81,7 +81,7 @@ function identityFields(form, account) {
   const username = inputField(fields, 'Username', {maxLength: 60, autocomplete: 'off'});
   const name = inputField(fields, 'Display name', {maxLength: 120, autocomplete: 'off'});
   const role = field(fields, 'Account permission', node('select'));
-  role.append(new Option('Office coordinator', 'coordinator'), new Option('Account administrator', 'administrator'));
+  role.append(new Option(roleName('coordinator'), 'coordinator'), new Option(roleName('administrator'), 'administrator'));
   const permission = node('label', undefined, 'permission-option');
   const sensitive = node('input');
   sensitive.type = 'checkbox';
